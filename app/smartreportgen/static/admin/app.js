@@ -46,6 +46,8 @@ const fmtTime = s => s ? String(s).replace('T', ' ').slice(0, 16) : '';
 const isAdmin = () => !!(state.me && state.me.is_admin);
 const creator = x => x.created_by ? `${x.creator_name || ''}${x.creator_name ? '（' + x.created_by + '）' : x.created_by}` : '系统';
 const fmtSize = n => n == null ? '' : n > 1048576 ? (n / 1048576).toFixed(1) + ' MB' : n < 1024 ? n + ' B' : (n / 1024).toFixed(0) + ' KB';
+// 外壳占满视口后 window 不再滚动，回到顶部要操作内容滚动区自身。
+const scrollShellTop = () => { const el = document.querySelector('.page-shell'); if (el) el.scrollTop = 0; };
 const DS_LABEL = { mysql: 'MySQL', postgresql: 'PostgreSQL', oracle: 'Oracle', starrocks: 'StarRocks', api: 'HTTP API' };
 const OBJECT_LABEL = { table: '表', view: '视图', materialized_view: '物化视图' };
 const DEFAULT_PORT = { mysql: 3306, postgresql: 5432, oracle: 1521, starrocks: 9030 };
@@ -196,6 +198,7 @@ const Drawer = {
         <button class="data-drawer-close" type="button" aria-label="关闭" :disabled="busy" @click="close">×</button></header>
       <div class="data-drawer-body"><div class="dialog-feedback" aria-live="polite" v-if="feedback.length">
         <div v-for="t in feedback" :key="t.id" class="inline-note" :class="t.kind">{{t.msg}}</div></div><slot/></div>
+      <footer class="data-drawer-foot" v-if="$slots.foot"><slot name="foot"/></footer>
     </aside>
   </dialog>
   <dialog ref="dialog" class="source-drawer-backdrop show" :class="variant ? variant + '-drawer-backdrop' : null" v-else :aria-label="title" :aria-busy="busy"
@@ -809,10 +812,10 @@ const Datasets = {
     </div>
     <div class="pagination" v-if="pageCount">
       <span>共{{shown.length}}条</span>
-      <button type="button" class="page-btn" :disabled="page===1" aria-label="上一页" @click="goPage(page-1)">‹</button>
+      <button type="button" class="page-btn" :disabled="page===1" aria-label="上一页" @click="goPage(page-1)"><svg aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="m14 6-6 6 6 6"/></svg></button>
       <button type="button" v-for="p in pageItems" :key="p" class="page-btn" :class="{active: p===page}"
         :aria-label="'第 ' + p + ' 页'" :aria-current="p===page ? 'page' : null" @click="goPage(p)">{{p}}</button>
-      <button type="button" class="page-btn" :disabled="page===pageCount" aria-label="下一页" @click="goPage(page+1)">›</button>
+      <button type="button" class="page-btn" :disabled="page===pageCount" aria-label="下一页" @click="goPage(page+1)"><svg aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="m10 6 6 6-6 6"/></svg></button>
     </div>
     <details class="card"><summary class="builtin-toggle" style="padding:16px 18px"><span class="caret">▾</span> <span class="builtin-count">按分析需求匹配业务场景</span></summary>
       <div class="builtin-body"><p class="small muted">描述要回答的业务问题，查找可能用到的数据。</p>
@@ -1453,7 +1456,18 @@ const TemplateDocument = {
     const documentRoot = ref(null), content = ref(null), anchors = ref([]), active = ref(0), stickyHeight = ref(0);
     const narrow = window.matchMedia('(max-width: 960px)');
     const expanded = ref(!narrow.matches);
-    let nodes = [], headingsObserver, toolbarObserver, frame = 0, jumpScrollY = null;
+    let nodes = [], headingsObserver, toolbarObserver, frame = 0, jumpScrollY = null, scrollBox = null;
+    // 正文滚动容器：整页时是 .page-shell，抽屉里是抽屉主体；window 已不再滚动。
+    function findScrollBox() {
+      let node = documentRoot.value?.parentElement;
+      while (node && node !== document.body) {
+        const oy = getComputedStyle(node).overflowY;
+        if (oy === 'auto' || oy === 'scroll') return node;
+        node = node.parentElement;
+      }
+      return document.scrollingElement;
+    }
+    const boxTop = box => box === document.scrollingElement ? 0 : box.getBoundingClientRect().top;
     function refreshOutline() {
       // 从已排版的正文取标题，编辑与历史版本切换后会自动同步。目录使用位置区分同名章节。
       const headings = content.value.querySelectorAll(
@@ -1478,17 +1492,19 @@ const TemplateDocument = {
         documentRoot.value?.querySelector('.template-outline-toggle')?.focus({ preventScroll: true });
       }
       // 滚动到固定工具栏下缘，保持标题完整露出。
-      window.scrollBy({ top: target.getBoundingClientRect().top - stickyHeight.value - 20 });
-      jumpScrollY = window.scrollY;
+      const box = scrollBox || findScrollBox();
+      box.scrollBy({ top: target.getBoundingClientRect().top - boxTop(box) - stickyHeight.value - 20 });
+      jumpScrollY = box.scrollTop;
     }
     function trackSection() {
       if (frame) return;
       frame = requestAnimationFrame(() => {
         frame = 0;
+        const box = scrollBox || findScrollBox();
         // 短文末尾可能滚不到视口顶部，点击过的章节保留高亮，直到用户继续滚动。
-        if (jumpScrollY === window.scrollY) return;
+        if (jumpScrollY === box.scrollTop) return;
         jumpScrollY = null;
-        const marker = stickyHeight.value + Math.min(140, window.innerHeight * 0.18);
+        const marker = boxTop(box) + stickyHeight.value + Math.min(140, box.clientHeight * 0.18);
         let index = 0;
         for (const [i, node] of nodes.entries()) {
           if (node.getBoundingClientRect().top > marker) break;
@@ -1508,13 +1524,13 @@ const TemplateDocument = {
         toolbarObserver.observe(toolbar);
       }
       narrow.addEventListener('change', onWidthChange);
-      if (props.trackReading) window.addEventListener('scroll', trackSection, { passive: true });
+      if (props.trackReading) { scrollBox = findScrollBox(); scrollBox.addEventListener('scroll', trackSection, { passive: true }); }
     });
     onBeforeUnmount(() => {
       headingsObserver?.disconnect();
       toolbarObserver?.disconnect();
       narrow.removeEventListener('change', onWidthChange);
-      window.removeEventListener('scroll', trackSection);
+      scrollBox?.removeEventListener('scroll', trackSection);
       cancelAnimationFrame(frame);
     });
     return { documentRoot, content, anchors, active, expanded, stickyHeight, jump, icon };
@@ -1938,10 +1954,9 @@ const Templates = {
             <span class="tag tag-blue library-version">V{{t.version}}</span></div>
           <div class="library-meta">
             <strong>业务场景：</strong><span class="value" :title="t.business_scenario">{{t.business_scenario || '—'}}</span>
+            <strong>模板用途：</strong><span class="value template-purpose" :title="templatePurpose(t)">{{templatePurpose(t) || '—'}}</span>
             <strong>更新时间：</strong><span class="value"><time :datetime="t.updated_at">{{fmtTime(t.updated_at)}}</time></span>
             <strong>创建人：</strong><span class="value" :title="creator(t)">{{creator(t)}}</span></div>
-          <div class="library-extra" v-if="t.business_summary || t.analysis_goal || t.user_requirement">
-            <div class="small muted clip">{{t.business_summary || t.analysis_goal || t.user_requirement}}</div></div>
           <div class="library-actions"><button type="button" class="btn btn-quiet btn-sm" @click="view(t)">查看</button>
             <button type="button" v-if="canEdit(t)" class="btn btn-quiet btn-sm" @click="view(t, true)">编辑</button>
             <template v-if="t.access_level === 'manage'"><button type="button" class="btn btn-quiet btn-sm" @click="sharing=t">分享</button>
@@ -1950,10 +1965,10 @@ const Templates = {
       </div>
       <div class="pagination" v-if="pageCount">
         <span>共{{shown.length}}条</span>
-        <button type="button" class="page-btn" :disabled="page===1" aria-label="上一页" @click="goPage(page-1)">‹</button>
+        <button type="button" class="page-btn" :disabled="page===1" aria-label="上一页" @click="goPage(page-1)"><svg aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="m14 6-6 6 6 6"/></svg></button>
         <button type="button" v-for="p in pageItems" :key="p" class="page-btn" :class="{active: p===page}"
           :aria-label="'第 ' + p + ' 页'" :aria-current="p===page ? 'page' : null" @click="goPage(p)">{{p}}</button>
-        <button type="button" class="page-btn" :disabled="page===pageCount" aria-label="下一页" @click="goPage(page+1)">›</button>
+        <button type="button" class="page-btn" :disabled="page===pageCount" aria-label="下一页" @click="goPage(page+1)"><svg aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="m10 6 6 6-6 6"/></svg></button>
       </div>
     </template>
     <template v-else-if="!editing">
@@ -2113,6 +2128,7 @@ const Templates = {
       || form.value?.updated_at);
     let savedTemplate = null, loadedMarkdown = '', versionRequest = null;
     const shown = computed(() => templates.list.value.filter(t => matches(kw.value, t.name, t.business_scenario, t.business_summary, t.analysis_goal, t.user_requirement)));
+    const templatePurpose = t => t.business_summary || t.analysis_goal || t.user_requirement || '';
     const page = ref(1);
     const pageCount = computed(() => Math.ceil(shown.value.length / PAGE_SIZE));
     // 页码窗口与报告库一致：最多 5 个页码，当前页靠近两端时平移。
@@ -2139,7 +2155,7 @@ const Templates = {
       viewMarkdown.value = t.markdown;
       editing.value = false;
       await nextTick();
-      window.scrollTo(0, 0);
+      scrollShellTop();
       templateHeading.value?.focus({ preventScroll: true });
     }
     function stopVersionRequest() {
@@ -2152,7 +2168,7 @@ const Templates = {
       form.value = null;
       resourceLink.closeLink();
       await nextTick();
-      window.scrollTo(0, 0);
+      scrollShellTop();
       templateHeading.value?.focus({ preventScroll: true });
     }
     async function readVersion() {
@@ -2375,7 +2391,7 @@ const Templates = {
       triggerDownload(blob, `${safe}${hasVer ? `-v${version}` : ''}.md`);
     }
 
-    return { ...templates, ...resourceLink, admin, creator, shown, page, pageCount, pageItems, paged, goPage, form, datasets, busy, kw, editing, templateHeading, sharing,
+    return { ...templates, ...resourceLink, admin, creator, shown, templatePurpose, page, pageCount, pageItems, paged, goPage, form, datasets, busy, kw, editing, templateHeading, sharing,
       viewVersion, viewDate, viewMarkdown, versionLoading, historyVersion, wideReading, readVersion, canEdit, view, closeDetail,
       edit, cancelEdit, save, del, loadVer, fmtTime, fmtSize, icon,
       importFileInput, imp, importScenarios, selectableScenarios, canConfirmImport, importActionInfo,
@@ -2843,8 +2859,8 @@ const ReportMerge = {
   }
 };
 
-// 报告库一屏最多展示的报告卡片数，超过则分页。
-const PAGE_SIZE = 12;
+// 列表每页固定 15 条卡片，配合每行 5 张正好 3 行。
+const PAGE_SIZE = 15;
 const Reports = {
   components: { ReportEditor, ReportVersions, ReportMerge },
   template: `<div class="page-heading">
@@ -2871,10 +2887,11 @@ const Reports = {
   </section>
     <div class="report-grid">
         <template v-if="paged.length">
-          <article class="card library-card" :class="{picked: pickedIds.has(r.id)}" v-for="r in paged" :key="r.id">
+          <article class="card library-card report-card" :class="{picked: pickedIds.has(r.id)}" v-for="r in paged" :key="r.id">
             <div class="library-head"><label class="library-pick" v-if="selecting"><input type="checkbox" :checked="pickedIds.has(r.id)"
               :aria-label="'选择 ' + r.name" @change="pick(r, $event.target.checked)"></label>
-            <div class="library-title" :title="r.name">{{r.name}}</div></div>
+            <div class="library-title" :title="r.name">{{r.name}}</div>
+            <span class="report-size">{{fmtSize(r.size) || '—'}}</span></div>
             <div class="library-meta">
               <strong>版本：</strong><span class="value"><a role="button" tabindex="0" :aria-label="r.name + '，当前版本 ' + r.revision + '，切换版本'"
                 @click="versions=r" @keydown.enter.prevent="versions=r">版本 {{r.revision}}</a></span>
@@ -2882,9 +2899,9 @@ const Reports = {
               <strong>版本时间：</strong><span class="value"><time :datetime="r.version_created_at">{{fmtTime(r.version_created_at)}}</time></span>
               <strong>创建人：</strong><span class="value" :title="creator(r)">{{creator(r)}}</span>
             </div>
-            <div class="library-extra">
+            <div class="library-extra" v-if="r.access_level !== 'manage' || r.meta?.queries || r.meta?.warnings?.length">
               <div v-if="r.access_level !== 'manage'" class="small muted">{{creator(r)}}分享 · {{r.access_level === 'edit' ? '可编辑' : '可查看'}}</div>
-              <div class="small muted" v-if="fmtSize(r.size) || r.meta?.queries">{{fmtSize(r.size)}}<span v-if="r.meta?.queries"> · 查询结果 {{queryRows(r)}} 行</span></div>
+              <div class="small muted" v-if="r.meta?.queries">查询结果 {{queryRows(r)}} 行</div>
               <details v-if="r.meta?.warnings?.length" class="small report-warnings"><summary class="btn disclosure">{{r.meta.warnings.length}} 条生成提示</summary>
                 <ul><li v-for="(w, wi) in r.meta.warnings" :key="wi">{{w}}</li></ul></details>
             </div>
@@ -2905,10 +2922,10 @@ const Reports = {
       </div>
       <div class="pagination" v-if="pageCount">
         <span>共{{shown.length}}条</span>
-        <button type="button" class="page-btn" :disabled="page===1" aria-label="上一页" @click="goPage(page-1)">‹</button>
+        <button type="button" class="page-btn" :disabled="page===1" aria-label="上一页" @click="goPage(page-1)"><svg aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="m14 6-6 6 6 6"/></svg></button>
         <button type="button" v-for="p in pageItems" :key="p" class="page-btn" :class="{active: p===page}"
           :aria-label="'第 ' + p + ' 页'" :aria-current="p===page ? 'page' : null" @click="goPage(p)">{{p}}</button>
-        <button type="button" class="page-btn" :disabled="page===pageCount" aria-label="下一页" @click="goPage(page+1)">›</button>
+        <button type="button" class="page-btn" :disabled="page===pageCount" aria-label="下一页" @click="goPage(page+1)"><svg aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="m10 6 6 6-6 6"/></svg></button>
       </div>
   </section>
   <ResourceSharing v-if="sharing" kind="reports" :resource="sharing" @close="sharing=null"/>
@@ -2976,14 +2993,13 @@ const Reports = {
 };
 
 const ReportViewer = {
-  components: { ReportEditor, ReportVersions, ConfirmDialog }, props: ['reportId', 'initialVersion'],
+  components: { ReportVersions, ConfirmDialog }, props: ['reportId', 'initialVersion'],
   template: `<main class="report-viewer" :aria-busy="loading">
     <header class="report-viewer-bar">
       <div class="report-viewer-heading"><a class="btn btn-sm" :href="appPath('/#reports')">报告库</a><h1>{{report?.name || '报告'}}</h1></div>
       <div v-if="report" class="links">
         <button type="button" class="btn report-version-button" :aria-label="'当前版本 ' + report.revision + '，切换版本'" @click="versions=true">版本 {{report.revision}}</button>
         <a class="btn" :href="reportVersionPath(report, '/download')">下载 HTML</a>
-        <button v-if="report.access_level !== 'view'" type="button" class="btn btn-primary" @click="editing=true">编辑报告</button>
       </div>
     </header>
     <p v-if="loading" class="collection-state" role="status">正在加载报告…</p>
@@ -2991,13 +3007,12 @@ const ReportViewer = {
     <iframe v-else-if="report" :key="report.revision" class="report-viewer-frame" :title="report.name + ' · 版本 ' + report.revision"
       :src="reportVersionPath(report, '/content')" sandbox="allow-scripts" referrerpolicy="no-referrer"></iframe>
     <ReportVersions v-if="versions" :report="report" @close="versions=false" @selected="selected"/>
-    <ReportEditor v-if="editing" :report="report" @close="editing=false" @saved="saved"/>
   </main>
   <div class="toast-stack" aria-live="polite"><div v-for="t in toasts" :key="t.id" class="toast" :class="t.kind">{{t.msg}}</div></div>
   <ConfirmDialog/>`,
   setup(props) {
     const path = '/api/reports/' + props.reportId;
-    const report = ref(null), loading = ref(true), error = ref(''), versions = ref(false), editing = ref(false);
+    const report = ref(null), loading = ref(true), error = ref(''), versions = ref(false);
     const displayedVersion = ref(props.initialVersion);
     function apply(next) {
       report.value = next;
@@ -3020,16 +3035,10 @@ const ReportViewer = {
       versions.value = false;
       apply(next);
       displayedVersion.value = next.version_selected ? next.revision : null;
-      // 跟随最新版时保留动态链接，固定选择及编辑结果可直接分享具体版本。
+      // 跟随最新版时保留动态链接，固定选择具体版本。
       history.replaceState(null, '', next.version_selected ? reportVersionPath(next) : reportPath(next));
     }
-    function saved(next) {
-      editing.value = false;
-      apply(next);
-      displayedVersion.value = next.revision;
-      history.replaceState(null, '', reportVersionPath(next));
-    }
-    return { report, loading, error, versions, editing, load, selected, saved, reportVersionPath, appPath, toasts };
+    return { report, loading, error, versions, load, selected, reportVersionPath, appPath, toasts };
   }
 };
 
@@ -3781,7 +3790,7 @@ if (appRoot.dataset.reportId) {
     watch(() => current.value[0], async () => {
       userPop.value = false;
       await nextTick();
-      window.scrollTo(0, 0);
+      scrollShellTop();
       main.value?.focus({ preventScroll: true });
     });
     async function logout() {

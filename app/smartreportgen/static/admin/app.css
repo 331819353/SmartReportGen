@@ -40,10 +40,13 @@
 html,body{margin:0;min-height:100%;font-family:-apple-system,BlinkMacSystemFont,"Segoe UI","PingFang SC","Microsoft YaHei",sans-serif;color:var(--color-text);background:var(--color-bg-layout);font-size:var(--font-size-base)}
 /* 异步加载后页面变高会插入纵向滚动条，宽度少 15px 让居中的 .page-shell 左右跳一下；常驻根滚动条可避免。root overflow 为 visible 时 scrollbar-gutter:stable 实测不生效。 */
 html{overflow-y:scroll}
+/* 管理台外壳占满视口，文档不再滚动，滚动条只属于内容区；报告页与登录页仍走文档滚动。 */
+html:has(.app){overflow-y:hidden}
+a{text-decoration:none}
 button,input,select,textarea{font:inherit}
 button{cursor:pointer}
 button:focus-visible,input:focus-visible,select:focus-visible,textarea:focus-visible{outline:3px solid rgba(22,119,255,.18);outline-offset:1px}
-.app{min-height:100vh}
+.app{height:100vh;display:flex;flex-direction:column;overflow:hidden}
 .topbar{height:var(--header-height);background:#fff;border-bottom:1px solid var(--color-border);display:flex;align-items:center;justify-content:space-between;padding:0 28px 0 22px;position:sticky;top:0;z-index:30}
 .brand{display:flex;align-items:center;gap:14px;min-width:0}
 .brand-mark{font-size:26px;font-weight:800;letter-spacing:-1.7px;color:var(--color-brand);line-height:1}
@@ -56,8 +59,8 @@ button:focus-visible,input:focus-visible,select:focus-visible,textarea:focus-vis
 .avatar{width:30px;height:30px;border-radius:50%;display:grid;place-items:center;background:linear-gradient(145deg,#1684ff,#0757c8);color:#fff;font-size:13px;font-weight:700}
 .user-name{font-size:13px;font-weight:600;color:#344054}
 .user-role{font-size:11px;color:var(--color-text-tertiary);margin-left:2px}
-.layout{display:flex;min-height:calc(100vh - var(--header-height))}
-.sidebar{width:var(--sidebar-width);background:linear-gradient(180deg,#0c4b91 0%,#0a4486 100%);color:#dbeafe;flex:0 0 var(--sidebar-width);padding:20px 12px 18px;display:flex;flex-direction:column;position:sticky;top:var(--header-height);height:calc(100vh - var(--header-height));overflow:auto}
+.layout{display:flex;flex:1;min-height:0}
+.sidebar{width:var(--sidebar-width);background:linear-gradient(180deg,#0c4b91 0%,#0a4486 100%);color:#dbeafe;flex:0 0 var(--sidebar-width);padding:20px 12px 18px;display:flex;flex-direction:column;overflow:auto}
 .sidebar-brand{display:none}
 .nav-group{margin-bottom:18px}
 .nav-group-title{height:28px;padding:0 12px;display:flex;align-items:center;color:rgba(224,239,255,.64);font-size:11px;letter-spacing:.7px;font-weight:600}
@@ -66,11 +69,11 @@ button:focus-visible,input:focus-visible,select:focus-visible,textarea:focus-vis
 .nav-item:hover{background:rgba(255,255,255,.12);color:#fff}
 .nav-item.active{background:#1677e8;color:#fff;font-weight:600;box-shadow:0 4px 12px rgba(0,34,85,.15)}
 .nav-foot{margin-top:auto;border-top:1px solid rgba(255,255,255,.12);padding:14px 10px 0;color:rgba(222,238,255,.58);font-size:11px;line-height:1.7}
-.main{min-width:0;flex:1;padding:24px 28px 36px;max-width:calc(100vw - var(--sidebar-width))}
-.page-shell{max-width:1600px;margin:0 auto;display:flex;flex-direction:column;gap:20px}
+.main{min-width:0;flex:1;padding:24px 28px 36px;max-width:calc(100vw - var(--sidebar-width));display:flex;flex-direction:column;min-height:0;overflow:hidden}
+.page-shell{max-width:1600px;margin:0 auto;display:flex;flex-direction:column;gap:20px;flex:1;min-height:0;overflow-y:auto;overscroll-behavior:contain}
 .page-heading{display:flex;align-items:flex-end;justify-content:space-between;gap:20px;min-height:46px}
-/* 页标题固定不随内容滚动：padding-top 取 .main 上内边距 24px 并用等值负 margin 抵回，静止位置即 sticky 阈值，故第一帧起纹丝不动，内容始终从其下方滚过。 */
-.page-shell > .page-heading:first-child{position:sticky;top:var(--header-height);z-index:20;background:var(--color-bg-layout);padding:24px 0 10px;margin:-24px 0 -10px}
+/* 外壳自己占满视口后，页面标题相对内容滚动区吸顶，不再需要补偿 .main 的上内边距。 */
+.page-shell > .page-heading:first-child{position:sticky;top:0;z-index:20;background:var(--color-bg-layout);padding:0 0 10px;margin:0 0 -10px}
 .page-heading.heading-stacked{flex-direction:column;align-items:flex-start;gap:16px}
 .page-heading.heading-stacked .tab-row{margin:0 0 12px}
 /* 员工与授权页：标题行右侧放操作按钮，故标题块与按钮在同一横排内两端对齐。 */
@@ -152,10 +155,10 @@ button:focus-visible,input:focus-visible,select:focus-visible,textarea:focus-vis
 .library-card{border:1px solid #e6eaf0;padding:16px 16px 12px;min-height:178px;display:flex;flex-direction:column;transition:.18s}
 .library-card:hover{transform:translateY(-2px);box-shadow:var(--shadow-hover);border-color:#c5d9f5}
 .library-title{font-size:13px;line-height:1.5;font-weight:620;color:#2c3d56;min-height:39px;margin-bottom:10px;display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;overflow:hidden}
-.library-meta{display:grid;grid-template-columns:56px minmax(0,1fr);gap:6px 7px;font-size:11px;line-height:1.5;color:#8b96a7}
+.library-meta{display:grid;grid-template-columns:56px minmax(0,1fr);gap:6px 7px;font-size:11px;line-height:1.5;color:#8b96a7;padding-bottom:12px}
 .library-meta strong{font-weight:500;color:#667085}
 .library-meta .value{min-width:0;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;color:#526176}
-.library-actions{margin-top:auto;border-top:1px solid #edf0f4;padding-top:10px;display:flex;justify-content:flex-end;gap:3px}
+.library-actions{margin-top:auto;border-top:1px solid #edf0f4;padding-top:14px;display:flex;justify-content:flex-end;gap:3px}
 .pagination{display:flex;align-items:center;justify-content:flex-end;gap:6px;padding-top:16px;color:#7b8798;font-size:12px}
 .page-btn{width:30px;height:30px;border:1px solid var(--color-border);border-radius:6px;background:#fff;color:#526176}
 .page-btn:hover{border-color:#a8c8f4;color:var(--color-primary)}
@@ -413,7 +416,11 @@ tbody td:first-child,thead th:first-child{padding-left:20px}
 .data-drawer-heading span{font-size:11px;color:#8795a9;white-space:nowrap}
 .data-drawer-close{width:34px;height:34px;border:1px solid #d8e2ef;border-radius:9px;background:linear-gradient(145deg,#fff,#f4f8fd);color:#46566d;font-size:22px;line-height:1;box-shadow:0 2px 6px rgba(35,62,100,.08);cursor:pointer;transition:.18s}
 .data-drawer-close:hover{color:#0073E5;border-color:#a9c8f2;background:#f4f8ff;transform:translateY(-1px)}
-.data-drawer-body{padding:16px 20px 20px;min-height:0;flex:1;display:flex;flex-direction:column;overflow:hidden}
+.data-drawer-body{padding:16px 20px 20px;min-height:0;flex:1;display:flex;flex-direction:column;overflow:auto;overscroll-behavior:contain;scrollbar-width:thin;scrollbar-color:#c7d4e4 transparent}
+.data-drawer-body::-webkit-scrollbar{width:7px}
+.data-drawer-body::-webkit-scrollbar-thumb{background:#c7d4e4;border-radius:8px}
+.data-drawer-foot{flex:0 0 auto;display:flex;align-items:center;justify-content:flex-end;gap:10px;padding:14px 20px;background:rgba(255,255,255,.94);border-top:1px solid #dce5f0;box-shadow:0 -4px 14px rgba(34,57,88,.035)}
+.data-drawer-foot .btn{min-height:36px;padding:0 16px;border-radius:9px;font-size:12px}
 .browse-tabs{display:flex;align-items:center;gap:8px;flex:0 0 auto;margin-bottom:14px}
 .browse-tab{height:34px;padding:0 13px;border:1px solid #d8e2ef;border-radius:9px;background:linear-gradient(145deg,#fff,#f5f8fc);color:#53647d;font-size:12px;font-weight:550;cursor:pointer;box-shadow:0 2px 5px rgba(28,55,91,.06);transition:.18s}
 .browse-tab:hover{border-color:#a9c8f2;color:#0073E5}
@@ -1074,6 +1081,7 @@ select:not([multiple]){
   box-shadow: var(--nm-raised-sm);
 }
 .report-viewer-heading { min-width: 0; flex: 1 1 280px; display: flex; align-items: center; flex-wrap: wrap; gap: 10px 14px; }
+.report-viewer-bar .links { display: flex; align-items: center; gap: 10px; flex-shrink: 0; }
 .report-viewer-heading h1 { margin: 0; font-size: 18px; line-height: 26px; font-weight: 500; color: var(--text); overflow-wrap: anywhere; }
 .report-viewer-frame {
   display: block;
@@ -1206,6 +1214,7 @@ select:not([multiple]){
   background: var(--surface-2);
   box-shadow: var(--nm-inset-sm);
 }
+.scene-md-bar .actions .tab-row { margin: 0; }
 .scene-md-meta { display: flex; align-items: baseline; gap: 10px; flex-wrap: wrap; min-width: 0; }
 .scene-md-meta b { overflow-wrap: anywhere; }
 .scene-md-preview {
@@ -1938,6 +1947,7 @@ select:not([multiple]){
 /* 原型弹层用 div 承载背景，本应用用原生 dialog 复用焦点与 Esc 行为，此处只做位置归零。 */
 dialog.modal-backdrop, dialog.source-drawer-backdrop, dialog.data-drawer-backdrop {
   width: 100%; height: 100%; max-width: 100%; max-height: 100%; margin: 0; padding: 0; border: 0; background: transparent;
+  overflow: hidden; overscroll-behavior: contain;
 }
 dialog.modal-backdrop::backdrop, dialog.source-drawer-backdrop::backdrop, dialog.data-drawer-backdrop::backdrop { background: transparent; }
 .dialog-feedback { display: flex; flex-direction: column; gap: 8px; margin: 0 0 14px; }
@@ -1954,8 +1964,9 @@ dialog.modal-backdrop::backdrop, dialog.source-drawer-backdrop::backdrop, dialog
 .library-pick { display: flex; align-items: center; flex: none; padding-top: 2px; }
 .library-pick input { width: 16px; height: 16px; margin: 0; accent-color: var(--color-primary); }
 .library-card.picked { border-color: var(--color-primary); background: #fff; }
-.library-meta .value a { color: var(--color-primary); }
-.library-meta .value a:hover { text-decoration: underline; }
+/* 版本号：默认跟随元信息文字色，鼠标经过或键盘聚焦时高亮为主色 #0073E5。 */
+.library-meta .value a { color: inherit; }
+.library-meta .value a:hover, .library-meta .value a:focus-visible { color: var(--color-primary); }
 /* 截图（1568 视口）报告库/报告模板/业务场景均为每行 5 张卡片。 */
 @media (min-width: 1400px) { .report-grid { grid-template-columns: repeat(5, minmax(0, 1fr)); } }
 /* 报告弹窗（版本 / 合并顺序）按原型：标题与说明为纯文本，不用灰底提示框。 */
@@ -1991,6 +2002,8 @@ dialog.modal-backdrop::backdrop, dialog.source-drawer-backdrop::backdrop, dialog
 .library-meta { grid-template-columns: 62px minmax(0, 1fr); gap: 7px 8px; font-size: 12px; }
 .library-desc { grid-column: 2 / 3; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; }
 .library-version { flex: none; margin-top: 1px; }
+/* 报告库卡片：大小移到标题行右侧并常显；标题沿用两行截断，完整标题由 title 提示。 */
+.report-card .report-size { flex: none; margin-top: 1px; font-size: 11px; line-height: 1.5; color: #8b96a7; white-space: nowrap; font-variant-numeric: tabular-nums; }
 /* 卡片里保留原列表的补充信息（模板摘要、分析思路文件、报告大小与生成提示），仅在有数据时占位。 */
 .library-extra { margin: 8px 0 0; }
 .library-extra > div { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
@@ -2005,6 +2018,11 @@ dialog.modal-backdrop::backdrop, dialog.source-drawer-backdrop::backdrop, dialog
 .scene-filter-toggle:hover { background: var(--color-primary-soft); }
 /* 截图：筛选卡片与卡片网格是两个独立区块，之间留 14px 间距。 */
 .toolbar-card + .report-grid { margin-top: 14px; }
+/* 内容区滚动：页面块保持自身高度，不被压扁；只有卡片列表区内部滚动，搜索条与分页固定。 */
+.page-shell > * { flex-shrink: 0; }
+.page-shell > .report-grid { flex: 1 1 auto; min-height: 180px; overflow-y: auto; overscroll-behavior: contain; grid-auto-rows: min-content; scrollbar-width: thin; scrollbar-color: #c7d4e4 transparent; }
+.page-shell > .report-grid::-webkit-scrollbar { width: 7px; }
+.page-shell > .report-grid::-webkit-scrollbar-thumb { background: #c7d4e4; border-radius: 8px; }
 .scene-tag-filter { width: 190px; height: 36px; border: 1px solid var(--color-border-strong); border-radius: 6px; background: #fff; padding: 0 10px; font-size: 13px; color: var(--color-text); }
 .scene-tag-filter:focus { border-color: var(--color-primary); box-shadow: 0 0 0 3px rgba(22,119,255,.1); outline: none; }
 .btn-danger-text { color: #e5484d; background: transparent; border-color: transparent; }
@@ -2473,3 +2491,43 @@ textarea.code { font-family: var(--mono); font-size: 12px; line-height: 18px; ta
 @media (max-width: 620px)  {
 .drawer .spacer { display: none; }
 }
+
+/* ===== UI 图对齐：页标题带贴顶栏、内容区 16px 留白、分页器贴底 ===== */
+/* 内容区底色：自上而下浅灰蓝渐变，卡片下方留白不再是一整块死灰。.main 自身不滚动，渐变固定，内部滚动区透出同一底色。 */
+.main { padding: 0; background: linear-gradient(180deg, #F7F9FC 0%, #E9EEF6 100%); }
+/* 宽度不设上限也不居中：原型左右留白固定 16px，宽屏不能被 1600px 顶出两侧空白；min-width:0 防宽表把外壳撑破后被 .main 裁掉。 */
+.page-shell { min-width: 0; width: 100%; max-width: none; padding: 0 16px 16px; gap: 14px; }
+.page-shell > .page-heading:first-child {
+  min-height: 54px;
+  margin: 0 -16px;
+  padding: 6px 16px;
+  background: #fff;
+  border-bottom: 1px solid #f0f0f0;
+}
+.toolbar-card + .report-grid { margin-top: 0; }
+/* 原型标题带里的说明与页签是同一种灰（实测 #8C8C8C），当前页不做蓝色高亮。 */
+.page-shell > .page-heading .page-desc,
+.page-shell > .page-heading .desc-tab,
+.page-shell > .page-heading .desc-tab.active,
+.page-shell > .page-heading .desc-tab + .desc-tab:before { color: #8C8C8C; }
+/* 分页器按原型取色：总数 #595959、页码 #262626、当前页 #0081FF、禁用箭头 #D9D9D9；order 让分页器固定在最底部。 */
+.pagination { padding-top: 0; gap: 10px; color: #595959; }
+.page-shell > .pagination { order: 9; }
+.page-btn { width: 24px; height: 24px; border-radius: 4px; font-size: 12px; color: #262626; display: inline-flex; align-items: center; justify-content: center; padding: 0; }
+.page-btn svg { width: 14px; height: 14px; }
+/* 标题固定预留两行高度（:1999 把 min-height 归零过），否则单行标题的卡片元信息行会比两行标题的上移 19px。 */
+.library-head .library-title { min-height: 39px; }
+/* 附加说明行（业务摘要/分析思路文件等）只在部分数据上出现：让没有该行的卡片预留同样 26px，同页卡片高度与操作行位置才固定一致。 */
+.report-grid:has(.library-extra) .library-card:not(:has(.library-extra)) .library-meta { padding-bottom: 26px; }
+.page-btn:disabled { color: #d9d9d9; }
+.page-btn.active { background: #0081FF; border-color: #0081FF; }
+.page-btn.active:hover { color: #fff; border-color: #0081FF; }
+/* 窄屏下宽表在卡片内部横向滚动，不再把外壳撑宽后被 .main 裁掉右侧列。 */
+.table-card { overflow-x: auto; scrollbar-width: thin; scrollbar-color: #c7d4e4 transparent; }
+.table-card::-webkit-scrollbar { height: 7px; }
+.table-card::-webkit-scrollbar-thumb { background: #c7d4e4; border-radius: 8px; }
+
+/* ===== 每页 15 条 = 每行 5 张 × 3 行：卡片保持原尺寸，行高在可视区内自适应增长（封顶 272px，含元信息到分隔线的 12px 留白），底部不留空白带；数据多时按内容高度回退并在网格内部滚动，不压缩卡片。 ===== */
+.page-shell > .report-grid { grid-auto-rows: minmax(min-content, 272px); }
+/* 模板卡片的「模板用途」按原型占两行；.library-meta .value 的 nowrap 特异性更高，需显式覆盖才能换行。 */
+.library-meta .value.template-purpose { white-space: normal; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; }
