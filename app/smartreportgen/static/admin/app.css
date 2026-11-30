@@ -2493,8 +2493,10 @@ textarea.code { font-family: var(--mono); font-size: 12px; line-height: 18px; ta
 }
 
 /* ===== UI 图对齐：页标题带贴顶栏、内容区 16px 留白、分页器贴底 ===== */
-/* 内容区底色：自上而下浅灰蓝渐变，卡片下方留白不再是一整块死灰。.main 自身不滚动，渐变固定，内部滚动区透出同一底色。 */
-.main { padding: 0; background: linear-gradient(180deg, #F7F9FC 0%, #E9EEF6 100%); }
+/* 内容区底色：按参考图实测取色。最亮点 #F5F8FC 在上方偏右（约 62% 24%），向外衰减到最深处 #E7F3FA（左下），
+   右侧与左上约 #F1F5FA / #EEF2F9、右下 #EFF3F9，亮度随离中心距离单调下降，是径向场不是纵向线性。
+   .main 自身不滚动，底色固定，内部滚动区透出同一背景。 */
+.main { padding: 0; background: radial-gradient(78% 108% at 62% 24%, #F5F8FC 0%, #EFF4FA 55%, #E7F3FA 100%); }
 /* 宽度不设上限也不居中：原型左右留白固定 16px，宽屏不能被 1600px 顶出两侧空白；min-width:0 防宽表把外壳撑破后被 .main 裁掉。 */
 .page-shell { min-width: 0; width: 100%; max-width: none; padding: 0 16px 16px; gap: 14px; }
 .page-shell > .page-heading:first-child {
