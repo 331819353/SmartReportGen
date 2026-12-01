@@ -299,7 +299,6 @@ const Home = {
           <a v-for="entry in entries" :key="entry.page" :href="'#'+entry.page" class="entry-card" role="button" tabindex="0" :aria-label="'进入'+entry.label">
             <div class="entry-icon" v-html="picon(entry.icon)"></div>
             <div class="entry-copy"><div class="entry-title">{{entry.label}}</div><div class="entry-desc">{{entry.description}}</div></div>
-            <div class="entry-arrow" v-html="picon('arrow')"></div>
           </a>
         </div>
       </div>
@@ -590,7 +589,7 @@ const Datasources = {
       finally { testing.delete(d.id); }
     }
     async function del(d) {
-      if (!await askConfirm({ title: '删除数据源', message: `确认删除数据源「${d.name}」？`, confirmText: '删除' })) return;
+      if (!await askConfirm({ title: '删除数据源', message: `确定删除数据源「${d.name}」吗？请确认没有业务场景正在使用该连接。`, confirmText: '确认删除' })) return;
       await run(() => api(`/api/datasources/${d.id}`, { method: 'DELETE' }), '已删除'); load();
     }
     return { ...sources, admin, form, browse, busy, testRes, testing, accessOpen, accessSet, addr, edit, save, testForm, test, del, DS_LABEL, DEFAULT_PORT };
@@ -793,7 +792,7 @@ const Datasets = {
     <div class="empty-state" v-else-if="!shown.length">{{filtered ? '未找到匹配的场景。可以改用业务主题或常见指标搜索。' : '暂无可用的业务场景。可新建业务场景，选择授权的数据源并填写分析思路。'}}
       <div class="code-actions" style="justify-content:center"><button type="button" v-if="filtered" class="btn" @click="clearFilters">清除筛选</button>
         <button type="button" v-else class="btn" @click="edit()">新建业务场景</button></div></div>
-    <div class="report-grid" v-else>
+    <div class="report-grid scene-grid" v-else>
       <article class="card library-card" v-for="d in paged" :key="d.id">
         <div class="library-title" :title="d.business_scenario">{{d.business_scenario}}</div>
         <div class="library-meta">
@@ -1172,7 +1171,7 @@ const Datasets = {
       finally { busy.value = false; }
     }
     async function del(d) {
-      if (!await askConfirm({ title: '删除业务场景', message: `确认删除业务场景「${d.business_scenario}」？`, confirmText: '删除' })) return;
+      if (!await askConfirm({ title: '删除业务场景', message: `确定删除业务场景「${d.business_scenario}」吗？其表配置、授权和分享会一并删除，关联的报告模板将解除绑定。`, confirmText: '确认删除' })) return;
       await run(() => api(`/api/datasets/${d.id}`, { method: 'DELETE' }), '已删除'); load();
     }
     async function search() {
@@ -1393,8 +1392,8 @@ const Datasets = {
       if (analysisDoc.busy || !analysisDoc.datasetId || !analysisDoc.fileName) return;
       if (!await askConfirm({
         title: '删除分析思路文件',
-        message: `确认删除业务场景「${analysisDoc.scenarioName}」的分析思路文件「${analysisDoc.fileName}」？`,
-        confirmText: '删除',
+        message: `确定删除业务场景「${analysisDoc.scenarioName}」的分析思路文件「${analysisDoc.fileName}」吗？删除后该文件内容不再用于报告生成和场景匹配。`,
+        confirmText: '确认删除',
       })) return;
       analysisDoc.busy = true;
       analysisDoc.error = '';
@@ -2229,7 +2228,7 @@ const Templates = {
       finally { busy.value = false; }
     }
     async function del(t) {
-      if (!await askConfirm({ title: '删除报告模板', message: `确认删除模板「${t.name}」？仍有关联报告的模板无法删除。`, confirmText: '删除' })) return;
+      if (!await askConfirm({ title: '删除报告模板', message: `确定删除模板「${t.name}」吗？仍有关联报告的模板无法删除。`, confirmText: '确认删除' })) return;
       await run(() => api(`/api/templates/${t.id}`, { method: 'DELETE' }), '已删除'); load();
     }
     async function loadVer() {
@@ -2962,7 +2961,7 @@ const Reports = {
     watch(kw, () => { page.value = 1; });
     watch(reportRevision, reports.load);
     async function del(r) {
-      if (!await askConfirm({ title: '删除报告', message: '确认删除报告「' + r.name + '」及其所有版本？', confirmText: '删除' })) return;
+      if (!await askConfirm({ title: '删除报告', message: '确定删除报告「' + r.name + '」吗？其所有版本会一并删除，删除后无法从报告库中查看。', confirmText: '确认删除' })) return;
       await run(() => api('/api/reports/' + r.id, { method: 'DELETE' }), '已删除');
       reports.load();
     }
@@ -3176,7 +3175,7 @@ const Styles = {
               <strong>归属：</strong><span class="value">{{r.scope === 'general' ? '管理员配置' : ownerText(r)}}</span>
               <strong>样式：</strong><span class="value" :title="typeSummary(r.theme)"><i v-for="(c, i) in colors(r.theme)" :key="c + i" :title="c" style="display:inline-block;width:11px;height:11px;border-radius:3px;margin-right:3px;border:1px solid rgba(17,37,70,.14);vertical-align:-1px" :style="{background:c}"></i>{{typeSummary(r.theme)}}</span>
             </div>
-            <div class="rule-list" style="margin-top:10px">
+            <div class="rule-list">
               <div class="rule-row" v-for="(it, i) in r.items.slice(0, 4)" :key="i"><div><span class="rule-pill">{{catLabel(it.category)}}</span></div><div class="rule-text">{{it.text}}</div></div>
               <div class="rule-row" v-if="!r.items.length"><div><span class="rule-pill">说明</span></div><div class="rule-text muted">没有展示要求</div></div>
               <div class="rule-row" v-if="r.items.length > 4"><div><span class="rule-pill">更多</span></div><div class="rule-text muted">另有 {{r.items.length - 4}} 条展示要求</div></div>
@@ -3393,7 +3392,7 @@ const Styles = {
       finally { saving.value = false; }
     }
     async function del(r) {
-      if (!await askConfirm({ title: '删除样式规则', message: '确认删除样式「' + r.name + '」？', confirmText: '删除' })) return;
+      if (!await askConfirm({ title: '删除样式规则', message: '确定删除样式「' + r.name + '」吗？删除后新生成的报告不再应用该规则。', confirmText: '确认删除' })) return;
       await run(() => api('/api/style-rules/' + r.id, { method: 'DELETE' }), '已删除');
       loadStyles();
     }
@@ -3505,14 +3504,14 @@ const Perms = {
     <Drawer v-if="emp" variant="employee" :title="emp._new ? '新增员工' : '编辑员工 ' + emp.emp_no" :busy="empSaving" @close="emp=null">
       <fieldset class="plain-fs" :disabled="empSaving">
         <div class="source-form-grid employee-form-grid">
-          <div class="field"><label for="emp-no">工号</label><input id="emp-no" v-model.trim="emp.emp_no" :disabled="!emp._new" autocomplete="off"></div>
-          <div class="field"><label for="emp-name">姓名</label><input id="emp-name" v-model="emp.name"></div>
+          <div class="field"><label for="emp-no">工号</label><input id="emp-no" v-model.trim="emp.emp_no" :disabled="!emp._new" autocomplete="off" placeholder="如：22014711"></div>
+          <div class="field"><label for="emp-name">姓名</label><input id="emp-name" v-model="emp.name" placeholder="请输入"></div>
           <div class="field employee-field-full"><label for="emp-identity">系统身份</label>
             <select id="emp-identity" v-model="emp.is_admin" aria-describedby="emp-identity-hint">
               <option :value="false">普通用户</option><option :value="true">管理员</option></select>
             <div id="emp-identity-hint" class="source-field-hint">启用的管理员可访问全部数据，并管理系统设置和员工授权。</div></div>
-          <div class="field"><label for="emp-dept">部门</label><input id="emp-dept" v-model="emp.department" autocomplete="organization"></div>
-          <div class="field"><label for="emp-roles">数据授权角色</label><input id="emp-roles" v-model="emp.rolesTxt" aria-describedby="emp-roles-hint" autocomplete="off">
+          <div class="field"><label for="emp-dept">部门</label><input id="emp-dept" v-model="emp.department" autocomplete="organization" placeholder="请输入"></div>
+          <div class="field"><label for="emp-roles">数据授权角色</label><input id="emp-roles" v-model="emp.rolesTxt" aria-describedby="emp-roles-hint" autocomplete="off" placeholder="如：user, admin">
             <div id="emp-roles-hint" class="source-field-hint">用于分配数据表权限，多个角色用逗号分隔。</div></div>
           <div class="field employee-field-full employee-account-field"><label class="source-check-label employee-enable-check">
             <input type="checkbox" v-model="emp.enabled"><span class="source-check-ui"></span>
@@ -3575,7 +3574,7 @@ const Perms = {
       finally { empSaving.value = false; }
     }
     async function delEmp(e) {
-      if (!await askConfirm({ title: '删除员工', message: `确认删除员工 ${e.emp_no}？其直接授权和管理台会话会删除。`, confirmText: '删除' })) return;
+      if (!await askConfirm({ title: '删除员工', message: `确定删除员工 ${e.name ? e.name + '（' + e.emp_no + '）' : e.emp_no}吗？其直接授权、报告授权和管理台会话会删除。`, confirmText: '确认删除' })) return;
       await run(() => api('/api/employees/' + encodeURIComponent(e.emp_no), { method: 'DELETE' }), '已删除'); load();
     }
     function toggleT(t) { const i = g.tables.indexOf(t); if (i >= 0) g.tables.splice(i, 1); else g.tables.push(t); }
@@ -3588,7 +3587,7 @@ const Perms = {
       if (checking.value) return;
       // 查询切换员工时清除旧结果，避免把上一位员工的权限显示在新工号下。
       tab.value = 'check'; chk.value = no; chkRes.value = null; checkError.value = ''; checking.value = true;
-      try { chkRes.value = await api('/api/permissions/check?emp_no=' + encodeURIComponent(no)); }
+      try { chkRes.value = await api('/api/permissions/check?emp_no=' + encodeURIComponent(no)); toast('已查询有效权限', 'ok'); }
       catch (e) { checkError.value = e.message; }
       finally { checking.value = false; }
     }

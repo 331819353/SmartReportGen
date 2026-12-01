@@ -123,8 +123,6 @@ button:focus-visible,input:focus-visible,select:focus-visible,textarea:focus-vis
 .entry-copy{min-width:0;flex:1}
 .entry-title{font-size:14px;font-weight:620;color:#26364f;margin:0 0 5px}
 .entry-desc{font-size:11px;color:#8793a6;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
-.entry-arrow{color:#7d9bc4;transition:transform .18s,color .18s}
-.entry-card:hover .entry-arrow{color:var(--color-primary);transform:translateX(3px)}
 .recent-list{display:flex;flex-direction:column;gap:9px}
 .report-row{display:flex;align-items:center;gap:12px;padding:12px 13px;border:1px solid #e7edf5;border-radius:8px;background:#fff;cursor:pointer;transition:all .18s;min-height:66px}
 .report-row:hover{border-color:#a9c9f2;background:#fbfdff;box-shadow:0 4px 14px rgba(20,75,145,.07);transform:translateY(-1px)}
@@ -134,7 +132,10 @@ button:focus-visible,input:focus-visible,select:focus-visible,textarea:focus-vis
 .report-row-title{font-size:12px;font-weight:600;color:#34445d;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
 .report-row-sub{font-size:11px;color:#8a96a8;margin-top:4px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
 .report-date{font-size:11px;color:#8492a6;white-space:nowrap}
-.row-arrow{color:#8aa8d0}
+.row-arrow{color:#8aa8d0;flex:0 0 auto;display:flex;align-items:center}
+.row-arrow svg{width:14px;height:14px;transition:transform .18s ease}
+.report-row:hover .row-arrow{color:var(--color-primary)}
+.report-row:hover .row-arrow svg{transform:translateX(3px)}
 .empty-state{padding:34px 20px;text-align:center;color:var(--color-text-tertiary);font-size:13px}
 /* Report library */
 .toolbar{display:flex;align-items:center;justify-content:space-between;gap:14px;flex-wrap:wrap}
@@ -233,7 +234,13 @@ tbody td:first-child,thead th:first-child{padding-left:20px}
 /* 报告样式页：各分区卡片横向排成多列；标题行、预览卡、错误/加载提示、内置规则卡仍占整行。 */
 .style-page > .style-hero-card,.style-page > .inline-note,.style-page > .empty-state,.style-page > .builtin-card{grid-column:1/-1}
 .style-page > .style-section{min-width:0}
-.style-section .report-grid{grid-template-columns:1fr}
+.style-section .report-grid{grid-template-columns:1fr;flex:1 1 auto;grid-auto-rows:minmax(min-content,1fr)}
+/* 报告样式页卡片：内边距、标题占位、行距、操作区与报告库一致；空态卡与内容卡等高。 */
+.style-page{--style-card-h:244px}
+.style-section .library-card{min-height:var(--style-card-h)}
+.style-section .library-meta{padding-bottom:4px}
+.style-section .rule-list{margin-top:0}
+.style-section .style-empty-card{min-height:var(--style-card-h)}
 .style-hero-card .card-body{padding:18px 20px}
 .style-toolbar-row{display:flex;align-items:center;justify-content:space-between;gap:18px;flex-wrap:wrap}
 .style-card-title{font-size:14px;font-weight:650;color:#34445d}
@@ -385,9 +392,6 @@ tbody td:first-child,thead th:first-child{padding-left:20px}
 .entry-copy{min-width:0;width:100%;flex:1;padding-top:0;padding-right:16px;position:relative}
 .entry-title{font-size:13px;line-height:1.45;font-weight:650;color:#26364f;margin:0 0 5px;letter-spacing:.1px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
 .entry-desc{font-size:11px;line-height:1.55;color:#8794a7;white-space:normal;overflow:visible;text-overflow:clip;display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;min-height:34px}
-.entry-arrow{position:absolute;right:12px;top:12px;color:#9bb1cd;transition:transform .2s ease,color .2s ease;flex:0 0 auto;margin:0}
-.entry-arrow svg{width:14px;height:14px}
-.entry-card:hover .entry-arrow,.entry-card:focus-visible .entry-arrow{color:#0073E5;transform:translateX(3px)}
 @media(max-width:1250px){
  .entry-grid{grid-template-columns:repeat(4,minmax(0,1fr))}
 }
@@ -790,6 +794,7 @@ tbody td:first-child,thead th:first-child{padding-left:16px}
 .grant-seg-btn.active{background:#0073E5;border-color:#0073E5;color:#fff}
 .grant-input{width:100%;height:32px;padding:0 12px;border:1px solid #C9CDD4;border-radius:6px;background:#fff;color:#1D2129;font-size:13px;line-height:20px;outline:none;transition:border-color .18s,box-shadow .18s}
 .grant-input:focus{border-color:#0073E5;box-shadow:0 0 0 2px rgba(0,115,229,.12)}
+#grant-subject::-webkit-calendar-picker-indicator{opacity:0;pointer-events:none}
 .grant-table-list{display:flex;flex-wrap:wrap;gap:8px}
 .grant-table-opt{height:28px;padding:0 12px;border:1px solid #C9CDD4;border-radius:6px;background:#fff;color:#4E5969;font-size:12px;line-height:18px;cursor:pointer;user-select:none;transition:.18s}
 .grant-table-opt:hover{border-color:#0073E5;color:#0073E5}
@@ -944,7 +949,7 @@ select:not([multiple]){
 }
 .ico { display: inline-flex; flex: none; align-items: center; justify-content: center; }
 .ico svg { width: 16px; height: 16px; }
-.btn:is(.sm, .link, .report-version-button) {
+.btn:is(.sm, .link) {
   height: 28px;
   min-width: 0;
   padding: 0 10px;
@@ -2004,8 +2009,12 @@ dialog.modal-backdrop::backdrop, dialog.source-drawer-backdrop::backdrop, dialog
 .library-version { flex: none; margin-top: 1px; }
 /* 报告库卡片：大小移到标题行右侧并常显；标题沿用两行截断，完整标题由 title 提示。 */
 .report-card .report-size { flex: none; margin-top: 1px; font-size: 11px; line-height: 1.5; color: #8b96a7; white-space: nowrap; font-variant-numeric: tabular-nums; }
+/* 报告库卡片整体视为可进入项，鼠标悬停显示手型。 */
+.report-card { cursor: pointer; }
 /* 卡片里保留原列表的补充信息（模板摘要、分析思路文件、报告大小与生成提示），仅在有数据时占位。 */
 .library-extra { margin: 8px 0 0; }
+/* 业务场景卡片：文件名上下都留白，不再贴着分隔线；卡片总高与原来一致（253）。 */
+.scene-grid .library-extra { margin: 0 0 8px; }
 .library-extra > div { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .library-card .report-warnings summary { margin: 0; }
 .library-card .report-warnings ul { margin: 5px 0 0; padding-left: 18px; max-height: 96px; overflow: auto; }
