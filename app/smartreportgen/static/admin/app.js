@@ -91,7 +91,7 @@ function useResourceLink(page, open) {
   return { linkError, openLink, closeLink };
 }
 
-// 报告版本变动后刷新管理总览与报告库。
+// 报告版本变动后刷新管理总览与报告市场。
 const reportRevision = ref(0);
 const reportPath = r => appPath('/reports/' + r.id);
 const reportVersionPath = (r, action = '') => reportPath(r) + action + '?version=' + r.revision;
@@ -331,9 +331,9 @@ const Home = {
     const admin = computed(isAdmin);
     const entries = computed(() => [
       { page: 'datasources', label: '数据源', icon: 'database', description: '维护连接和取数配置', visible: admin.value },
-      { page: 'datasets', label: '业务场景', icon: 'grid', description: admin.value ? '维护业务描述、分析思路和可用数据' : '查看已授权的业务范围、分析思路和数据', visible: true },
-      { page: 'templates', label: '报告模板', icon: 'file', description: '查看模板用途和报告章节', visible: true },
-      { page: 'reports', label: '报告库', icon: 'chart', description: '查阅和下载已有报告', visible: true },
+      { page: 'datasets', label: '技能市场', icon: 'grid', description: admin.value ? '维护业务描述、分析思路和可用数据' : '查看已授权的业务范围、分析思路和数据', visible: true },
+      { page: 'templates', label: '模板市场', icon: 'file', description: '查看模板用途和报告章节', visible: true },
+      { page: 'reports', label: '报告市场', icon: 'chart', description: '查阅和下载已有报告', visible: true },
       { page: 'styles', label: '报告样式', icon: 'palette', description: '预览报告版式和设置样式规则', visible: true },
       { page: 'perms', label: '员工与授权', icon: 'lock', description: '维护员工和数据访问权限', visible: admin.value },
       { page: 'mine', label: '我的权限与接入', icon: 'key', description: '查看个人权限和接入指引', visible: canVisitMine() }
@@ -485,7 +485,7 @@ const DsBrowser = {
 const Datasources = {
   components: { Drawer, DsBrowser },
   template: `
-    <div class="page-heading"><div class="heading-left"><h1 class="page-title">数据源</h1><p class="page-desc">{{admin ? '管理业务场景使用的数据连接，检查连接是否可用。' : '查看已授权业务场景使用的数据连接。'}}</p></div>
+    <div class="page-heading"><div class="heading-left"><h1 class="page-title">数据源</h1><p class="page-desc">{{admin ? '管理技能使用的数据连接，检查连接是否可用。' : '查看已授权技能使用的数据连接。'}}</p></div>
       <div class="heading-actions"><button type="button" v-if="admin" class="btn btn-primary" @click="edit()">新建数据源</button><span v-else class="tag">只读 · 仅显示你有权限的数据源</span></div></div>
     <div v-if="loading" class="card collection-state" role="status">正在加载数据源…</div>
     <div v-else-if="loadError" class="card collection-state" role="alert">数据源加载失败。<button type="button" class="btn btn-sm" @click="load">重试</button></div>
@@ -532,7 +532,7 @@ const Datasources = {
       </div>
       <section class="source-access-section">
         <button type="button" class="source-access-toggle" :aria-expanded="String(accessOpen)" @click="accessOpen=!accessOpen">
-          <span class="source-access-chevron">›</span><span>开放给员工构建业务场景</span>
+          <span class="source-access-chevron">›</span><span>开放给员工构建技能</span>
           <span class="source-access-state">{{accessSet ? '已配置' : '未配置'}}</span></button>
         <div class="source-access-content" v-show="accessOpen">
           <div class="field"><label for="datasource-scene-tables">可引用的表和授权范围</label>
@@ -544,9 +544,9 @@ const Datasources = {
       <div class="field source-description-field"><label for="ds-description">描述</label><textarea id="ds-description" v-model="form.description" rows="2" placeholder="描述数据来源、业务用途、数据范围及使用注意事项"></textarea></div>
       <div class="source-enable-row"><label class="source-check-label">
         <input type="checkbox" v-model="form.enabled"><span class="source-check-ui"></span>
-        <span class="source-check-copy"><strong>启用</strong><small>关闭后，该数据源将不可用于新建业务场景。</small></span></label></div>
+        <span class="source-check-copy"><strong>启用</strong><small>关闭后，该数据源将不可用于新建技能。</small></span></label></div>
       </fieldset>
-      <div class="inline-note" :class="testRes.ok?'ok':'err'" :role="testRes.ok?'status':'alert'" style="margin-top:16px">{{testRes.text}}</div>
+      <div class="inline-note" v-if="testRes" :class="testRes.ok?'ok':'err'" :role="testRes.ok?'status':'alert'" style="margin-top:16px">{{testRes.text}}</div>
       <template #foot><button type="button" class="btn source-test-btn" @click="testForm" :disabled="busy">{{busy==='test' ? '正在测试…' : '测试连接'}}</button>
         <div class="source-footer-actions"><button type="button" class="btn" @click="form=null" :disabled="busy">取消</button><button type="button" class="btn btn-primary" @click="save" :disabled="busy">{{busy==='save' ? '正在保存…' : '保存'}}</button></div></template>
     </Drawer>
@@ -589,7 +589,7 @@ const Datasources = {
       finally { testing.delete(d.id); }
     }
     async function del(d) {
-      if (!await askConfirm({ title: '删除数据源', message: `确定删除数据源「${d.name}」吗？请确认没有业务场景正在使用该连接。`, confirmText: '确认删除' })) return;
+      if (!await askConfirm({ title: '删除数据源', message: `确定删除数据源「${d.name}」吗？请确认没有技能正在使用该连接。`, confirmText: '确认删除' })) return;
       await run(() => api(`/api/datasources/${d.id}`, { method: 'DELETE' }), '已删除'); load();
     }
     return { ...sources, admin, form, browse, busy, testRes, testing, accessOpen, accessSet, addr, edit, save, testForm, test, del, DS_LABEL, DEFAULT_PORT };
@@ -771,11 +771,11 @@ const SceneFilterValues = {
 
 const Datasets = {
   components: { Drawer, SceneFilterValues },
-  template: `<div class="page-heading"><div class="heading-left heading-inline"><h1 class="page-title">业务场景</h1>
+  template: `<div class="page-heading"><div class="heading-left heading-inline"><h1 class="page-title">技能市场</h1>
       <p class="page-desc">按业务主题找数据，查看每个场景可用于分析的数据表。</p></div></div>
-    <div class="inline-note err" v-if="linkError" role="alert">无法打开分享的业务场景。{{linkError}} <button type="button" class="btn btn-quiet btn-sm" @click="openLink">重试</button></div>
+    <div class="inline-note err" v-if="linkError" role="alert">无法打开分享的技能。{{linkError}} <button type="button" class="btn btn-quiet btn-sm" @click="openLink">重试</button></div>
     <section class="card toolbar-card"><div class="toolbar"><div class="toolbar-left"><div class="search-box"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><circle cx="10.8" cy="10.8" r="6.8"/><path d="m16 16 5 5"/></svg>
-      <input type="search" v-model="kw" placeholder="搜索业务场景名称" aria-label="搜索业务场景"></div>
+      <input type="search" v-model="kw" placeholder="搜索技能名称" aria-label="搜索技能"></div>
       <div class="search-box"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><circle cx="10.8" cy="10.8" r="6.8"/><path d="m16 16 5 5"/></svg>
       <input type="search" v-model="descKw" placeholder="搜索业务描述" aria-label="搜索业务描述"></div>
       <select class="in scene-tag-filter" v-model="tagFilter" aria-label="标签筛选">
@@ -786,12 +786,12 @@ const Datasets = {
       <div class="toolbar-right"><button type="button" v-if="admin" class="btn" @click="reindex">重建检索索引</button>
         <button type="button" class="btn" @click="exportExcel">导出 Excel</button>
         <button type="button" class="btn" @click="openImport">Excel 批量导入</button>
-        <button type="button" class="btn btn-primary" @click="edit()">新建业务场景</button></div></div></div></section>
-    <div class="empty-state" v-if="loading" role="status">正在加载业务场景…</div>
-    <div class="inline-note err" v-else-if="loadError" role="alert">业务场景加载失败。<button type="button" class="btn btn-quiet btn-sm" @click="load">重试</button></div>
-    <div class="empty-state" v-else-if="!shown.length">{{filtered ? '未找到匹配的场景。可以改用业务主题或常见指标搜索。' : '暂无可用的业务场景。可新建业务场景，选择授权的数据源并填写分析思路。'}}
+        <button type="button" class="btn btn-primary" @click="edit()">新建技能</button></div></div></div></section>
+    <div class="empty-state" v-if="loading" role="status">正在加载技能…</div>
+    <div class="inline-note err" v-else-if="loadError" role="alert">技能加载失败。<button type="button" class="btn btn-quiet btn-sm" @click="load">重试</button></div>
+    <div class="empty-state" v-else-if="!shown.length">{{filtered ? '未找到匹配的场景。可以改用业务主题或常见指标搜索。' : '暂无可用的技能。可新建技能，选择授权的数据源并填写分析思路。'}}
       <div class="code-actions" style="justify-content:center"><button type="button" v-if="filtered" class="btn" @click="clearFilters">清除筛选</button>
-        <button type="button" v-else class="btn" @click="edit()">新建业务场景</button></div></div>
+        <button type="button" v-else class="btn" @click="edit()">新建技能</button></div></div>
     <div class="report-grid scene-grid" v-else>
       <article class="card library-card" v-for="d in paged" :key="d.id">
         <div class="library-title" :title="d.business_scenario">{{d.business_scenario}}</div>
@@ -816,7 +816,7 @@ const Datasets = {
         :aria-label="'第 ' + p + ' 页'" :aria-current="p===page ? 'page' : null" @click="goPage(p)">{{p}}</button>
       <button type="button" class="page-btn" :disabled="page===pageCount" aria-label="下一页" @click="goPage(page+1)"><svg aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="m10 6 6 6-6 6"/></svg></button>
     </div>
-    <details class="card"><summary class="builtin-toggle" style="padding:16px 18px"><span class="caret">▾</span> <span class="builtin-count">按分析需求匹配业务场景</span></summary>
+    <details class="card"><summary class="builtin-toggle" style="padding:16px 18px"><span class="caret">▾</span> <span class="builtin-count">按分析需求匹配技能</span></summary>
       <div class="builtin-body"><p class="small muted">描述要回答的业务问题，查找可能用到的数据。</p>
         <form style="display:flex;gap:10px;align-items:flex-end;margin:12px 0" @submit.prevent="search">
           <div class="field" style="flex:1;margin:0"><label for="scene-query">分析需求</label>
@@ -836,7 +836,7 @@ const Datasets = {
     </details>
     <p class="small muted" v-if="!admin"><a style="color:#0073E5;text-decoration:none" href="#datasources">查看这些场景使用的数据源</a></p>
     <Drawer v-if="detail" :title="detail.business_scenario" @close="closeDetail">
-      <dl class="kv scene-view-kv"><dt>业务场景</dt><dd class="business-copy">{{detail.business_description}}</dd>
+      <dl class="kv scene-view-kv"><dt>技能</dt><dd class="business-copy">{{detail.business_description}}</dd>
         <dt>分析思路</dt><dd class="business-copy">{{detail.analysis_approach || '暂未填写'}}</dd>
         <dt v-if="detail.analysis_file_name">分析思路文件</dt><dd v-if="detail.analysis_file_name"><span class="mono">{{detail.analysis_file_name}}</span> <button type="button" class="btn btn-sm" @click="openAnalysisFile(detail)">预览文件</button></dd>
         <dt>标签</dt><dd>{{(detail.tags||[]).join('、') || '-'}}</dd>
@@ -850,12 +850,12 @@ const Datasets = {
         <tr v-if="!detail.tables.length"><td colspan="3" style="text-align:center;padding:30px;color:#98a2b3">无</td></tr></tbody></table></div>
       <template #foot>
         <button type="button" class="btn" @click="closeDetail">关闭</button>
-        <button v-if="canEdit(detail)" type="button" class="btn btn-primary" @click="edit(detail)">编辑业务场景</button>
+        <button v-if="canEdit(detail)" type="button" class="btn btn-primary" @click="edit(detail)">编辑技能</button>
       </template>
     </Drawer>
     <ResourceSharing v-if="sharing" kind="datasets" :resource="sharing" @close="sharing=null"/>
-    <Drawer v-if="form" :title="form.id ? '编辑业务场景' : '新建业务场景'" wide :busy="busy" :backdrop-close="false" @close="closeForm">
-      <div class="source-form-grid"><div class="field"><label for="scene-name">业务场景</label><input id="scene-name" class="in" v-model="form.business_scenario" placeholder="如：零售销售经营分析"></div>
+    <Drawer v-if="form" :title="form.id ? '编辑技能' : '新建技能'" wide :busy="busy" :backdrop-close="false" @close="closeForm">
+      <div class="source-form-grid"><div class="field"><label for="scene-name">技能</label><input id="scene-name" class="in" v-model="form.business_scenario" placeholder="如：零售销售经营分析"></div>
         <div class="field"><label for="scene-source">数据源</label>
           <input v-if="form.access_level === 'edit'" class="in" id="scene-source" :value="form.datasource_name" readonly>
           <select v-else id="scene-source" class="in" v-model="form.datasource_id" @change="changeSource">
@@ -964,9 +964,9 @@ const Datasets = {
       <div v-if="form.access_level !== 'edit'" class="source-enable-row"><label class="source-check-label"><input type="checkbox" v-model="form.enabled"><span class="source-check-ui"></span><span class="source-check-copy"><strong>启用</strong><small>（停用后不参与检索）</small></span></label></div>
       <p v-else class="field-help">数据源、表和取值范围由场景创建人或管理员维护。</p>
       <div v-if="saveError" class="inline-note err" role="alert">{{saveError}}</div>
-      <template #foot><button class="btn" type="button" @click="closeForm" :disabled="busy">取消</button><button class="btn btn-primary" type="button" @click="save" :disabled="busy">{{busy ? '正在保存…' : '保存业务场景'}}</button></template>
+      <template #foot><button class="btn" type="button" @click="closeForm" :disabled="busy">取消</button><button class="btn btn-primary" type="button" @click="save" :disabled="busy">{{busy ? '正在保存…' : '保存技能'}}</button></template>
     </Drawer>
-    <Drawer v-if="imp.open" title="Excel 批量导入业务场景" wide :busy="imp.busy" :backdrop-close="false" @close="closeImport">
+    <Drawer v-if="imp.open" title="Excel 批量导入技能" wide :busy="imp.busy" :backdrop-close="false" @close="closeImport">
       <div class="scene-import-bar">
         <p class="field-help">请使用标准导入模板（或导出已有场景修改），上传 <span class="mono">.xlsx</span> 后将先执行全量预检。</p>
         <div class="actions">
@@ -998,7 +998,7 @@ const Datasets = {
         </div>
         <div v-if="imp.preview.items.length" class="table-wrap" aria-label="导入预检明细">
           <table class="scene-import-table">
-            <thead><tr><th scope="col">行号</th><th scope="col">业务场景</th><th scope="col">操作</th><th scope="col">数据源</th><th scope="col">数据表</th><th scope="col">官方指标</th><th v-if="admin" scope="col">授权</th><th scope="col">校验说明</th></tr></thead>
+            <thead><tr><th scope="col">行号</th><th scope="col">技能</th><th scope="col">操作</th><th scope="col">数据源</th><th scope="col">数据表</th><th scope="col">官方指标</th><th v-if="admin" scope="col">授权</th><th scope="col">校验说明</th></tr></thead>
             <tbody>
               <tr v-for="item in imp.preview.items" :key="item.index">
                 <td class="mono">{{item.row}}</td>
@@ -1057,7 +1057,7 @@ const Datasets = {
       <div v-else class="collection-state">
         <span class="empty-icon" v-html="icon('tpl')"></span>
         <h2>尚未添加分析思路文件</h2>
-        <p>仅支持上传 UTF-8 编码的 <span class="mono">.md</span> 文件（最大 1 MB）。每个业务场景绑定一份文件，重新上传将直接替换。</p>
+        <p>仅支持上传 UTF-8 编码的 <span class="mono">.md</span> 文件（最大 1 MB）。每个技能绑定一份文件，重新上传将直接替换。</p>
         <div v-if="analysisDoc.error" class="inline-note err" role="alert">{{analysisDoc.error}}</div>
         <button v-if="!analysisDoc.readOnly" type="button" class="btn btn-primary" :disabled="analysisDoc.busy" @click="pickAnalysisFile">
           <span class="ico" v-html="icon('upload')"></span>{{analysisDoc.busy ? '正在上传…' : '选择 .md 文件上传'}}
@@ -1084,7 +1084,7 @@ const Datasets = {
     const filtered = computed(() => !!(kw.value.trim() || descKw.value.trim() || tagFilter.value));
     function clearFilters() { kw.value = ''; descKw.value = ''; tagFilter.value = ''; }
     const pageCount = computed(() => Math.ceil(shown.value.length / PAGE_SIZE));
-    // 页码窗口与报告库一致：最多 5 个页码，当前页靠近两端时平移。
+    // 页码窗口与报告市场一致：最多 5 个页码，当前页靠近两端时平移。
     const pageItems = computed(() => {
       const total = pageCount.value;
       const start = Math.min(Math.max(1, page.value - 2), Math.max(1, total - 4));
@@ -1142,7 +1142,7 @@ const Datasets = {
     }
     async function closeForm() {
       if (busy.value) return;
-      if (!formDirty.value || await askConfirm({ title: '放弃修改', message: '放弃未保存的业务场景修改？', confirmText: '放弃修改', cancelText: '继续编辑', danger: true })) form.value = null;
+      if (!formDirty.value || await askConfirm({ title: '放弃修改', message: '放弃未保存的技能修改？', confirmText: '放弃修改', cancelText: '继续编辑', danger: true })) form.value = null;
     }
     async function save() {
       busy.value = true; saveError.value = '';
@@ -1171,7 +1171,7 @@ const Datasets = {
       finally { busy.value = false; }
     }
     async function del(d) {
-      if (!await askConfirm({ title: '删除业务场景', message: `确定删除业务场景「${d.business_scenario}」吗？其表配置、授权和分享会一并删除，关联的报告模板将解除绑定。`, confirmText: '确认删除' })) return;
+      if (!await askConfirm({ title: '删除技能', message: `确定删除技能「${d.business_scenario}」吗？其表配置、授权和分享会一并删除，关联的模板将解除绑定。`, confirmText: '确认删除' })) return;
       await run(() => api(`/api/datasets/${d.id}`, { method: 'DELETE' }), '已删除'); load();
     }
     async function search() {
@@ -1246,11 +1246,11 @@ const Datasets = {
     }
     async function downloadTemplate() {
       const blob = await run(() => api('/api/datasets/template', { download: true }));
-      triggerDownload(blob, '业务场景导入模板.xlsx');
+      triggerDownload(blob, '技能导入模板.xlsx');
     }
     async function exportExcel() {
       const blob = await run(() => api('/api/datasets/export', { download: true }));
-      triggerDownload(blob, '业务场景导出.xlsx');
+      triggerDownload(blob, '技能导出.xlsx');
     }
     function pickImportFile() { importFileInput.value?.click(); }
     function onImportFileChange(event) {
@@ -1392,7 +1392,7 @@ const Datasets = {
       if (analysisDoc.busy || !analysisDoc.datasetId || !analysisDoc.fileName) return;
       if (!await askConfirm({
         title: '删除分析思路文件',
-        message: `确定删除业务场景「${analysisDoc.scenarioName}」的分析思路文件「${analysisDoc.fileName}」吗？删除后该文件内容不再用于报告生成和场景匹配。`,
+        message: `确定删除技能「${analysisDoc.scenarioName}」的分析思路文件「${analysisDoc.fileName}」吗？删除后该文件内容不再用于报告生成和场景匹配。`,
         confirmText: '确认删除',
       })) return;
       analysisDoc.busy = true;
@@ -1425,7 +1425,7 @@ const Datasets = {
   }
 };
 
-// ------------------------------------------------------------ 报告模板
+// ------------------------------------------------------------ 模板
 // 只在查看或编辑模板正文时加载本地 Markdown 编辑器。
 const loadTemplateEditor = () => import(window.__SRG_TEMPLATE_EDITOR_URL__);
 
@@ -1935,7 +1935,7 @@ const Templates = {
   template: `<template v-if="!form">
       <div class="page-heading"><div class="heading-left heading-inline"><h1 ref="templateHeading" tabindex="-1" class="page-title">模板市场</h1>
         <p class="page-desc">AI 报告定制中心 · 模板资产库 · 权限内可见的全部模板</p></div></div>
-      <div class="inline-note err" v-if="linkError" role="alert">无法打开分享的报告模板。{{linkError}} <button type="button" class="btn btn-quiet btn-sm" @click="openLink">重试</button></div>
+      <div class="inline-note err" v-if="linkError" role="alert">无法打开分享的模板。{{linkError}} <button type="button" class="btn btn-quiet btn-sm" @click="openLink">重试</button></div>
       <section class="card toolbar-card"><div class="toolbar"><div class="toolbar-left"><div class="search-box"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><circle cx="10.8" cy="10.8" r="6.8"/><path d="m16 16 5 5"/></svg>
         <input type="search" v-model="kw" placeholder="搜索模版名称" aria-label="搜索模板名称"></div>
         <span v-if="!loading && !loadError" class="small muted" aria-live="polite">{{shown.length}} 个模板</span></div>
@@ -1943,7 +1943,7 @@ const Templates = {
           <button type="button" class="btn btn-primary" @click="edit()">新建模板</button></div></div></section>
       <div class="empty-state" v-if="loading" role="status">正在加载模板…</div>
       <div class="inline-note err" v-else-if="loadError" role="alert">模板加载失败。<button type="button" class="btn btn-quiet btn-sm" @click="load">重试</button></div>
-      <div class="empty-state" v-else-if="!shown.length">{{kw.trim() ? '未找到匹配的模板。试试其他关键词。' : '还没有报告模板。可以一键导入 .md 模板文件并关联业务场景，也可以新建模板。'}}
+      <div class="empty-state" v-else-if="!shown.length">{{kw.trim() ? '未找到匹配的模板。试试其他关键词。' : '还没有模板。可以一键导入 .md 模板文件并关联技能，也可以新建模板。'}}
         <div class="code-actions" style="justify-content:center"><button type="button" v-if="kw.trim()" class="btn" @click="kw=''">清除搜索</button>
           <template v-else><button type="button" class="btn btn-primary" @click="openImport">一键导入</button>
             <button type="button" class="btn" @click="edit()">新建模板</button></template></div></div>
@@ -1952,7 +1952,7 @@ const Templates = {
           <div class="library-head"><div class="library-title" :title="t.name">{{t.name}}</div>
             <span class="tag tag-blue library-version">V{{t.version}}</span></div>
           <div class="library-meta">
-            <strong>业务场景：</strong><span class="value" :title="t.business_scenario">{{t.business_scenario || '—'}}</span>
+            <strong>技能：</strong><span class="value" :title="t.business_scenario">{{t.business_scenario || '—'}}</span>
             <strong>模板用途：</strong><span class="value template-purpose" :title="templatePurpose(t)">{{templatePurpose(t) || '—'}}</span>
             <strong>更新时间：</strong><span class="value"><time :datetime="t.updated_at">{{fmtTime(t.updated_at)}}</time></span>
             <strong>创建人：</strong><span class="value" :title="creator(t)">{{creator(t)}}</span></div>
@@ -1975,7 +1975,7 @@ const Templates = {
         <header class="template-reading-bar" data-template-toolbar>
           <div class="template-reading-path">
             <button type="button" class="btn" aria-label="返回模板列表" @click="closeDetail">
-              <span class="ico" v-html="icon('back')"></span>报告模板
+              <span class="ico" v-html="icon('back')"></span>模板市场
             </button>
             <span class="muted" aria-hidden="true">/</span>
             <b ref="templateHeading" tabindex="-1" :title="form.name">{{form.name}}</b>
@@ -2020,9 +2020,9 @@ const Templates = {
           <template #properties>
             <fieldset class="template-meta" aria-label="模板信息" :disabled="busy">
               <div class="field"><label for="template-name">模板名称</label><input id="template-name" class="in" v-model="form.name" placeholder="留空时使用正文标题"></div>
-              <div class="field"><label for="template-scenario">业务场景</label>
+              <div class="field"><label for="template-scenario">技能</label>
                 <input v-if="form.access_level === 'edit'" id="template-scenario" class="in" :value="form.business_scenario || '未关联'" readonly>
-                <select v-else id="template-scenario" class="in" v-model="form.dataset_id"><option :value="null">不关联业务场景</option>
+                <select v-else id="template-scenario" class="in" v-model="form.dataset_id"><option :value="null">不关联技能</option>
                   <option v-if="form.dataset_id && !datasets.some(d => d.id === form.dataset_id)" :value="form.dataset_id">原场景（当前不可选）</option>
                   <option v-for="d in datasets" :key="d.id" :value="d.id">{{d.business_scenario}}</option></select></div>
               <details class="template-extra">
@@ -2047,17 +2047,17 @@ const Templates = {
       </section>
     </template>
     <ResourceSharing v-if="sharing" kind="templates" :resource="sharing" @close="sharing=null"/>
-    <Drawer v-if="imp.open" title="一键导入报告模板" wide :busy="imp.busy" :backdrop-close="false" @close="closeImport">
+    <Drawer v-if="imp.open" title="一键导入模板" wide :busy="imp.busy" :backdrop-close="false" @close="closeImport">
       <div class="tpl-import-top">
         <div class="field">
-          <label for="tpl-import-scenario">关联业务场景 <small>必选</small></label>
+          <label for="tpl-import-scenario">关联技能 <small>必选</small></label>
           <select id="tpl-import-scenario" class="in" v-model="imp.datasetId" :disabled="imp.busy">
-            <option :value="null" disabled>请选择关联的业务场景（必选）</option>
+            <option :value="null" disabled>请选择关联的技能（必选）</option>
             <option v-for="d in importScenarios" :key="d.id" :value="d.id" :disabled="d._disabled">
               {{d.business_scenario}}{{d._reason ? '（' + d._reason + '）' : ''}}
             </option>
           </select>
-          <p class="field-help">导入的报告模板将直接绑定到所选业务场景；后续基于该模板生成报告时会自动校验场景一致性。</p>
+          <p class="field-help">导入的模板将直接绑定到所选技能；后续基于该模板生成报告时会自动校验场景一致性。</p>
         </div>
         <div class="field">
           <label>重名处理</label>
@@ -2069,14 +2069,14 @@ const Templates = {
         </div>
       </div>
       <div v-if="!selectableScenarios.length" class="inline-note warn" role="status">
-        当前没有可用的业务场景。请先在「<a href="#datasets" @click="closeImport">业务场景</a>」中新建场景，或联系管理员为您授权数据表权限。
+        当前没有可用的技能。请先在「<a href="#datasets" @click="closeImport">技能市场</a>」中新建技能，或联系管理员为您授权数据表权限。
       </div>
       <div class="tpl-import-dropzone" :class="{'is-dragging': imp.dragging}"
         @dragover.prevent="imp.dragging = true"
         @dragleave.prevent="onImportDragLeave"
         @drop.prevent="onImportDrop">
         <input ref="importFileInput" type="file" accept=".md,.markdown,text/markdown" multiple class="sr-only-file" @change="onImportFileChange">
-        <p class="tpl-import-drop-title">选择或拖拽 <span class="mono">.md</span> / <span class="mono">.markdown</span> 报告模板文件到此区域</p>
+        <p class="tpl-import-drop-title">选择或拖拽 <span class="mono">.md</span> / <span class="mono">.markdown</span> 模板文件到此区域</p>
         <p class="field-help">支持一次导入 1–50 个文件（单文件上限 2 MB，UTF-8 编码）；自动识别正文一级标题或 Frontmatter 作为模板名称，无标题时使用文件名。</p>
         <div class="actions">
           <button type="button" class="btn" :disabled="imp.busy" @click="pickImportFiles">
@@ -2087,7 +2087,7 @@ const Templates = {
       </div>
       <div v-if="imp.error" class="inline-note err" role="alert" style="margin-top:12px">{{imp.error}}</div>
       <div v-if="imp.items.length" class="scene-import-preview" aria-live="polite">
-        <div v-if="!imp.datasetId" class="inline-note warn" role="status">请先在上方选择关联的业务场景后再确认导入。</div>
+        <div v-if="!imp.datasetId" class="inline-note warn" role="status">请先在上方选择关联的技能后再确认导入。</div>
         <div class="table-wrap" aria-label="待导入模板清单">
           <table class="tpl-import-table">
             <thead><tr><th scope="col">源文件</th><th scope="col">模板名称</th><th scope="col">业务说明（选填）</th><th scope="col">预计操作</th><th scope="col">操作</th></tr></thead>
@@ -2130,7 +2130,7 @@ const Templates = {
     const templatePurpose = t => t.business_summary || t.analysis_goal || t.user_requirement || '';
     const page = ref(1);
     const pageCount = computed(() => Math.ceil(shown.value.length / PAGE_SIZE));
-    // 页码窗口与报告库一致：最多 5 个页码，当前页靠近两端时平移。
+    // 页码窗口与报告市场一致：最多 5 个页码，当前页靠近两端时平移。
     const pageItems = computed(() => {
       const total = pageCount.value;
       const start = Math.min(Math.max(1, page.value - 2), Math.max(1, total - 4));
@@ -2228,7 +2228,7 @@ const Templates = {
       finally { busy.value = false; }
     }
     async function del(t) {
-      if (!await askConfirm({ title: '删除报告模板', message: `确定删除模板「${t.name}」吗？仍有关联报告的模板无法删除。`, confirmText: '确认删除' })) return;
+      if (!await askConfirm({ title: '删除模板', message: `确定删除模板「${t.name}」吗？仍有关联报告的模板无法删除。`, confirmText: '确认删除' })) return;
       await run(() => api(`/api/templates/${t.id}`, { method: 'DELETE' }), '已删除'); load();
     }
     async function loadVer() {
@@ -2320,7 +2320,7 @@ const Templates = {
       imp.error = '';
       const remaining = MAX_TEMPLATE_IMPORT_FILES - imp.items.length;
       if (remaining <= 0) {
-        imp.error = `单次最多导入 ${MAX_TEMPLATE_IMPORT_FILES} 个报告模板文件。`;
+        imp.error = `单次最多导入 ${MAX_TEMPLATE_IMPORT_FILES} 个模板文件。`;
         return;
       }
       const batch = files.slice(0, remaining);
@@ -2505,9 +2505,9 @@ const ResourceSharing = {
   setup(props) {
     // 三种资源共用分享操作。报告继续分享所选版本，场景和模板链接打开当前内容。
     const { kind, resource } = props;
-    const label = { reports: '报告', datasets: '业务场景', templates: '报告模板' }[kind];
+    const label = { reports: '报告', datasets: '技能市场', templates: '模板市场' }[kind];
     const hint = { reports: '接收人需具备报告数据权限。', datasets: '分享同时授予场景内的数据权限，取数应用配置的行范围。',
-      templates: '模板关联业务场景时，接收人需有该场景权限。' }[kind];
+      templates: '模板关联技能时，接收人需有该场景权限。' }[kind];
     const path = '/api/' + kind + '/' + resource.id;
     const linksPath = '/api/share-links/' + kind + '/' + resource.id;
     const shares = ref([]), empNo = ref(''), level = ref('view'), url = ref('');
@@ -2689,7 +2689,7 @@ const ReportEditor = {
         <input id="report-edit-name" class="in" v-model.trim="form.name" required :disabled="busy"></div>
       <div class="field"><label for="report-edit-note">修改说明 <small>选填</small></label>
         <input id="report-edit-note" class="in" v-model.trim="form.change_note" maxlength="500" :disabled="busy"></div>
-      <div class="inline-note" style="margin-bottom:14px">正文修订可通过已接入的 AI 助手完成，修订正文时会同步更新关联的报告模板。</div>
+      <div class="inline-note" style="margin-bottom:14px">正文修订可通过已接入的 AI 助手完成，修订正文时会同步更新关联的模板。</div>
       <a class="btn btn-sm" :href="preview" target="_blank" rel="noopener">打开基准版本</a>
     </form>
     <template #foot>
@@ -2917,7 +2917,7 @@ const Reports = {
         <div v-else-if="loadError" class="empty-state" role="alert">报告加载失败。<button type="button" class="btn btn-sm" @click="load">重试</button></div>
         <div v-else class="empty-state" role="status">{{kw.trim() ? '没有找到匹配的报告' : tab === 'all' ? '还没有报告，在已接入的 AI 助手中提交分析需求即可生成。' : '该范围内暂无报告。'}}
           <div class="code-actions" style="justify-content:center"><button type="button" v-if="kw.trim()" class="btn" @click="kw=''">清除搜索</button>
-            <a v-else class="btn" href="#templates">查看报告模板</a></div></div>
+            <a v-else class="btn" href="#templates">查看模板市场</a></div></div>
       </div>
       <div class="pagination" v-if="pageCount">
         <span>共{{shown.length}}条</span>
@@ -2961,7 +2961,7 @@ const Reports = {
     watch(kw, () => { page.value = 1; });
     watch(reportRevision, reports.load);
     async function del(r) {
-      if (!await askConfirm({ title: '删除报告', message: '确定删除报告「' + r.name + '」吗？其所有版本会一并删除，删除后无法从报告库中查看。', confirmText: '确认删除' })) return;
+      if (!await askConfirm({ title: '删除报告', message: '确定删除报告「' + r.name + '」吗？其所有版本会一并删除，删除后无法从报告市场中查看。', confirmText: '确认删除' })) return;
       await run(() => api('/api/reports/' + r.id, { method: 'DELETE' }), '已删除');
       reports.load();
     }
@@ -2995,7 +2995,7 @@ const ReportViewer = {
   components: { ReportVersions, ConfirmDialog }, props: ['reportId', 'initialVersion'],
   template: `<main class="report-viewer" :aria-busy="loading">
     <header class="report-viewer-bar">
-      <div class="report-viewer-heading"><a class="btn btn-sm" :href="appPath('/#reports')">报告库</a><h1>{{report?.name || '报告'}}</h1></div>
+      <div class="report-viewer-heading"><a class="btn btn-sm" :href="appPath('/#reports')">报告市场</a><h1>{{report?.name || '报告'}}</h1></div>
       <div v-if="report" class="links">
         <button type="button" class="btn report-version-button" :aria-label="'当前版本 ' + report.revision + '，切换版本'" @click="versions=true">版本 {{report.revision}}</button>
         <a class="btn" :href="reportVersionPath(report, '/download')">下载 HTML</a>
@@ -3042,7 +3042,7 @@ const ReportViewer = {
 };
 
 // ------------------------------------------------------------ 样式规则（面向业务人员的可视化编辑）
-const LEVEL_LABEL = { builtin: '内置样式', default: '内置样式', general: '通用规则', scenario: '业务场景规则', unset: '未设置' };
+const LEVEL_LABEL = { builtin: '内置样式', default: '内置样式', general: '通用规则', scenario: '技能规则', unset: '未设置' };
 const isColor = v => typeof v === 'string' && /^#[0-9a-f]{3,8}$/i.test(v);
 function showVal(t, v) {
   if (v == null) return '—';
@@ -3193,7 +3193,7 @@ const Styles = {
         <div class="builtin-head"><button type="button" class="builtin-toggle" :class="{collapsed: !rulesOpen}" @click="rulesOpen = !rulesOpen" :aria-expanded="String(rulesOpen)">
           <span class="caret">▾</span> <span class="builtin-count">内置报告规则（{{meta.reporting_rules.length}} 条）</span></button>
           <div class="small muted">系统根据报告最佳实践自动注入，提升输出质量和风格一致性</div></div>
-        <div class="builtin-body" v-show="rulesOpen"><div class="builtin-desc">事实与交付要求适用于所有报告。展示默认值按用户要求、业务场景规则和通用规则的优先级应用。</div>
+        <div class="builtin-body" v-show="rulesOpen"><div class="builtin-desc">事实与交付要求适用于所有报告。展示默认值按用户要求、技能规则和通用规则的优先级应用。</div>
           <div class="rule-list"><div class="rule-row" v-for="rule in meta.reporting_rules" :key="rule.id"><div><span class="rule-pill">{{rule.label}}</span></div><div class="rule-text">{{rule.text}}</div></div></div>
         </div>
       </section>
@@ -3203,7 +3203,7 @@ const Styles = {
     <template v-else-if="viewSc !== null && !form">
       <div class="eyebrow"><button type="button" style="padding:0;border:0;background:none;font:inherit;color:#0073E5;text-decoration:none;cursor:pointer" @click="closeView">报告样式</button><span class="slash">/</span><span>最终效果</span></div>
       <section class="card"><div class="detail-banner"><div><h1 class="detail-title">最终效果 · {{viewSc || '通用'}}</h1>
-        <div class="detail-meta"><span>{{viewSc ? '业务场景：' + viewSc : '不区分业务场景'}}</span><span>查看此范围内实际采用的设置及其来源</span></div></div>
+        <div class="detail-meta"><span>{{viewSc ? '技能：' + viewSc : '不区分技能'}}</span><span>查看此范围内实际采用的设置及其来源</span></div></div>
         <div class="heading-actions"><button type="button" class="btn" @click="closeView">返回样式列表</button></div></div></section>
       <div class="inline-note err" v-if="viewError" role="alert">{{viewError}} <button type="button" class="btn btn-quiet btn-sm" @click="openView(viewSc)">重试</button></div>
       <div class="empty-state" v-else-if="viewLoading" role="status">正在加载生效样式…</div>
@@ -3211,7 +3211,7 @@ const Styles = {
         <section class="card report-preview"><h2>示例报告预览</h2><div class="report-sub">{{viewSc || '通用'}} · 按当前生效样式渲染</div>
           <iframe title="示例报告预览" :srcdoc="previewHtml" style="width:100%;height:520px;border:1px solid #edf1f6;border-radius:8px;margin-top:16px;background:#fff"></iframe></section>
         <aside class="card detail-side"><h3>展示要求（合并后）</h3>
-          <div class="inline-note">当前用户明确要求优先于业务场景、通用及内置默认值；同类要求中排在前面的优先。低层条目不能豁免高层要求；智能体仅可决定章节、选图、筛选维度及未指定的装饰样式。</div>
+          <div class="inline-note">当前用户明确要求优先于技能、通用及内置默认值；同类要求中排在前面的优先。低层条目不能豁免高层要求；智能体仅可决定章节、选图、筛选维度及未指定的装饰样式。</div>
           <div class="rule-list" style="margin-top:12px"><div class="rule-row" v-for="(it, i) in viewRules" :key="i" style="grid-template-columns:1fr"><div><span class="rule-pill">{{it.category_label}}</span> <span class="small muted">{{it.source}}</span></div><div class="rule-text">{{it.text}}</div></div>
             <div class="rule-row" v-if="!viewRules.length"><div><span class="rule-pill">说明</span></div><div class="rule-text muted">没有指定的展示要求。</div></div></div>
           <div class="section-label">视觉样式</div>
@@ -3233,8 +3233,8 @@ const Styles = {
             <div class="field"><label for="style-name">样式名称</label><input id="style-name" v-model="form.name" placeholder="如：零售销售报告风格"></div>
             <div class="field" v-if="admin"><label>适用范围</label><div class="tab-row" style="margin:0"><button type="button" class="tab-button" :class="{active: form.scope === 'general'}" @click="form.scope = 'general'">通用规则（所有报告）</button>
               <button type="button" class="tab-button" :class="{active: form.scope === 'scenario'}" :disabled="!personalStyle" @click="form.scope = 'scenario'">个人场景样式</button></div></div>
-            <div class="field" v-else><label>适用范围</label><div class="rule-text">{{form.scope === 'general' ? '通用规则（管理员配置）' : '我的业务场景样式（只对我的报告生效）'}}</div></div>
-            <div class="field" v-if="form.scope === 'scenario'"><label for="style-scenario">业务场景</label><select id="style-scenario" v-model="form.business_scenario"><option value="" disabled>选择场景</option><option v-if="form.business_scenario && !scenarios.includes(form.business_scenario)" :value="form.business_scenario">{{form.business_scenario}}</option><option v-for="s in scenarios" :value="s">{{s}}</option></select></div>
+            <div class="field" v-else><label>适用范围</label><div class="rule-text">{{form.scope === 'general' ? '通用规则（管理员配置）' : '我的技能样式（只对我的报告生效）'}}</div></div>
+            <div class="field" v-if="form.scope === 'scenario'"><label for="style-scenario">技能</label><select id="style-scenario" v-model="form.business_scenario"><option value="" disabled>选择场景</option><option v-if="form.business_scenario && !scenarios.includes(form.business_scenario)" :value="form.business_scenario">{{form.business_scenario}}</option><option v-for="s in scenarios" :value="s">{{s}}</option></select></div>
             <div class="field" v-else><label for="preview-scenario">预览场景</label><select id="preview-scenario" v-model="previewSc"><option value="">不区分场景</option><option v-for="s in scenarios" :value="s">{{s}}</option></select></div>
             <div class="field"><label for="style-enabled">状态</label><input id="style-enabled" type="checkbox" v-model="form.enabled" style="width:16px;height:16px;border:0;padding:0;accent-color:#0073E5;align-self:flex-start"><span class="small muted">启用后该样式参与报告生成</span></div>
           </div></fieldset></div></section>
@@ -3242,7 +3242,7 @@ const Styles = {
             <div class="tab-row" role="group" aria-label="样式编辑类别"><button type="button" class="tab-button" :class="{active: tab === 'items'}" @click="tab = 'items'">展示要求（{{form.items.length}}）</button>
               <button type="button" class="tab-button" :class="{active: tab === 'theme'}" @click="tab = 'theme'">视觉样式（调整 {{Object.keys(form.theme).length}} 项）</button></div>
             <fieldset class="plain-fs" :disabled="form.readonly" v-show="tab === 'items'">
-              <div class="inline-note" style="margin-bottom:14px">章节安排、选图建议和筛选条件可写在「业务场景」的分析思路中。</div>
+              <div class="inline-note" style="margin-bottom:14px">章节安排、选图建议和筛选条件可写在「技能」的分析思路中。</div>
               <div v-for="c in meta.categories" :key="c.key" style="margin-bottom:16px">
                 <div class="section-label" style="margin-top:0">{{c.label}}</div>
                 <div class="small muted" style="margin:-8px 0 10px">{{c.hint}}</div>
@@ -3309,7 +3309,7 @@ const Styles = {
       const g = [{ title: '通用规则', sub: admin.value ? '对所有报告生效' : '管理员配置，对所有报告生效（只读）', empty: '暂无通用规则，当前使用内置经营报告样式',
         rules: list.value.filter(r => r.scope === 'general') }];
       const scs = Array.from(new Set(scenarios.value.concat(list.value.filter(r => r.scope === 'scenario').map(r => r.business_scenario))));
-      scs.forEach(sc => g.push({ title: '业务场景：' + sc, sub: admin.value ? '各人的个人样式，只对其本人的报告生效' : '我的样式，只对我生成的报告生效，优先于通用规则',
+      scs.forEach(sc => g.push({ title: '技能：' + sc, sub: admin.value ? '各人的个人样式，只对其本人的报告生效' : '我的样式，只对我生成的报告生效，优先于通用规则',
         empty: admin.value ? '暂无人配置' : '尚未配置，点击右上角“新建我的场景样式”', rules: list.value.filter(r => r.scope === 'scenario' && r.business_scenario === sc) }));
       return g;
     });
@@ -3380,7 +3380,7 @@ const Styles = {
       const f = form.value;
       saveError.value = '';
       if (!f.name.trim()) { saveError.value = '请填写样式名称。'; return; }
-      if (f.scope === 'scenario' && !f.business_scenario) { saveError.value = '请选择要应用此样式的业务场景。'; return; }
+      if (f.scope === 'scenario' && !f.business_scenario) { saveError.value = '请选择要应用此样式的技能。'; return; }
       const body = { name: f.name.trim(), scope: f.scope, business_scenario: f.business_scenario, enabled: f.enabled, priority: f.priority,
         items: f.items.filter(i => i.text.trim()), theme: f.theme };
       saving.value = true;
@@ -3459,7 +3459,7 @@ const Perms = {
             <input id="grant-subject" class="grant-input" v-if="g.subject_type==='role'" v-model="g.subject" list="role-list" placeholder="如 user（默认数据角色）" autocomplete="off">
             <select v-else id="grant-subject" class="grant-input" v-model="g.subject"><option value="" disabled>选择员工</option><option v-for="e in emps" :value="e.emp_no">{{e.emp_no}} {{e.name}}</option></select>
             <datalist id="role-list"><option v-for="r in roles" :value="r"></option></datalist></div>
-          <div class="grant-field"><label for="grant-dataset">业务场景（数据集）</label>
+          <div class="grant-field"><label for="grant-dataset">技能（数据集）</label>
             <select id="grant-dataset" class="grant-input" v-model="g.dataset_id" @change="g.tables=['*']"><option :value="null" disabled>选择</option><option v-for="d in datasets" :value="d.id">{{d.business_scenario}}</option></select></div>
         </div>
         <div class="grant-field" v-if="dsTables.length"><label>数据表</label><div class="grant-table-list">
@@ -3468,7 +3468,7 @@ const Perms = {
         </div></div>
         <button type="button" class="btn btn-primary grant-submit" @click="addGrant" :disabled="!g.subject || !g.dataset_id || !g.tables.length">授权</button>
       </section>
-      <section class="card table-card grant-table-card"><div class="table-wrap"><table><thead><tr><th scope="col">授权对象</th><th scope="col">业务场景</th><th scope="col">数据表</th><th scope="col">授权时间</th><th scope="col">操作</th></tr></thead>
+      <section class="card table-card grant-table-card"><div class="table-wrap"><table><thead><tr><th scope="col">授权对象</th><th scope="col">技能</th><th scope="col">数据表</th><th scope="col">授权时间</th><th scope="col">操作</th></tr></thead>
         <tbody><tr v-for="x in grants" :key="x.id"><td><span class="role-pill" :class="{admin:x.subject_type==='role'}">{{x.subject_type==='role'?'角色':'员工'}}</span> {{x.subject}} {{x.employee_name || ''}}</td>
           <td>{{x.business_scenario}}</td><td style="font-family:ui-monospace,monospace;font-size:12px">{{x.table_name==='*' ? '全部表' : x.table_name}}</td><td>{{fmtTime(x.created_at)}}</td>
           <td><div class="table-actions"><button type="button" class="btn btn-sm btn-danger" @click="delGrant(x)">撤销</button></div></td></tr>
@@ -3488,7 +3488,7 @@ const Perms = {
         <div class="info-grid perm-info">
           <div class="info-label">工号</div><div class="info-value">{{chk}}</div>
           <div class="info-label">数据授权角色</div><div class="info-value">{{chkRes.all?'admin':((permEmp && permEmp.roles || []).join('、') || 'user')}}</div>
-          <div class="info-label">有效业务场景</div><div class="info-value">{{chkRes.all?'全部业务场景':(chkRes.registered ? (chkRes.datasets.length + ' 个已授权场景') : '无')}}</div>
+          <div class="info-label">有效技能</div><div class="info-value">{{chkRes.all?'全部技能':(chkRes.registered ? (chkRes.datasets.length + ' 个已授权场景') : '无')}}</div>
           <div class="info-label">有效数据表</div><div class="info-value">{{chkRes.all?'全部数据表':(tableTotal() + ' 张已授权数据表')}}</div>
         </div>
         <template v-if="!chkRes.all">
@@ -3629,7 +3629,7 @@ const ShareClaim = {
     <div class="card login">
       <a class="brand" :href="appPath('/')"><span class="brand-mark">Haier</span><span class="brand-divider"></span><span class="brand-name">集团IT分析报告智能体平台</span></a>
       <h1>领取分享</h1>
-      <p class="login-intro">当前账号 {{account}}。领取成功后将打开对应的业务场景、报告模板或报告。</p>
+      <p class="login-intro">当前账号 {{account}}。领取成功后将打开对应的技能、模板或报告。</p>
       <p v-if="error" class="inline-note err" role="alert">{{error}}</p>
       <div class="actions">
         <button type="button" class="btn btn-primary" :disabled="busy || expired" @click="claim">{{busy ? '正在领取…' : '领取并打开'}}</button>
@@ -3673,7 +3673,7 @@ const Mine = {
           <div class="inline-note" v-if="loading" role="status">正在加载数据权限…</div>
           <div class="inline-note err" v-else-if="loadError" role="alert">数据权限加载失败。<button type="button" class="btn btn-quiet btn-sm" @click="load">重试</button></div>
           <template v-else-if="perm">
-            <div class="access-callout" v-if="perm.all">管理员：可访问全部业务场景与数据表。</div>
+            <div class="access-callout" v-if="perm.all">管理员：可访问全部技能与数据表。</div>
             <div class="inline-note warn" v-else-if="!perm.registered">工号未登记或已停用，暂无数据权限，请联系管理员开通。</div>
             <div class="inline-note warn" v-else-if="!perm.datasets.length">暂无任何数据表权限，请联系管理员授权。</div>
             <div class="info-grid" v-else><template v-for="d in perm.datasets" :key="d.business_scenario">
@@ -3706,8 +3706,8 @@ const Mine = {
 const PAGES = { home: Home, datasources: Datasources, datasets: Datasets, templates: Templates, reports: Reports, styles: Styles, perms: Perms, mine: Mine };
 // 页面地址继续使用原来的 hash，现有收藏和深链接可以直接打开。
 const NAV_GROUPS = [
-  { title: '报告', items: [['home', '管理总览', 'navHome'], ['reports', '报告库', 'navLibrary'], ['templates', '报告模板', 'navFile']] },
-  { title: '资源', items: [['datasets', '业务场景', 'navGrid'], ['styles', '报告样式', 'navStyles']] },
+  { title: '报告', items: [['home', '管理总览', 'navHome'], ['reports', '报告市场', 'navLibrary'], ['templates', '模板市场', 'navFile']] },
+  { title: '资源', items: [['datasets', '技能市场', 'navGrid'], ['styles', '报告样式', 'navStyles']] },
   { title: '账号', items: [['mine', '我的权限与接入', 'navKey']] },
   { title: '系统管理', admin: true, items: [['datasources', '数据源', 'navDatabase'], ['perms', '员工与授权', 'navEmployees']] }
 ];
@@ -3768,7 +3768,7 @@ if (appRoot.dataset.reportId) {
       .filter(g => !g.admin || isAdmin())
       .map(g => ({ ...g, items: g.items.filter(n => n[0] !== 'mine' || canVisitMine()) }))
       .filter(g => g.items.length));
-    // 普通员工从业务场景查看获授权的数据；旧版数据源链接仍可打开只读列表。
+    // 普通员工从技能查看获授权的数据；旧版数据源链接仍可打开只读列表。
     const legacySource = ['datasources', '数据源', 'navDatabase'];
     const currentGroup = computed(() => groups.value.find(g => g.items.some(n => n[0] === state.page))
       || (state.page === 'datasources' ? { title: '资源', items: [legacySource] } : groups.value[0]));

@@ -2541,4 +2541,4 @@ textarea.code { font-family: var(--mono); font-size: 12px; line-height: 18px; ta
 /* ===== 每页 15 条 = 每行 5 张 × 3 行：卡片保持原尺寸，行高在可视区内自适应增长（封顶 272px，含元信息到分隔线的 12px 留白），底部不留空白带；数据多时按内容高度回退并在网格内部滚动，不压缩卡片。 ===== */
 .page-shell > .report-grid { grid-auto-rows: minmax(min-content, 272px); }
 /* 模板卡片的「模板用途」按原型占两行；.library-meta .value 的 nowrap 特异性更高，需显式覆盖才能换行。 */
-.library-meta .value.template-purpose { white-space: normal; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; }
+.library-meta .value.template-purpose { white-space: normal; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; min-height: 36px; }
