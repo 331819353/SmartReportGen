@@ -40,7 +40,8 @@ class Settings:
         self.schema_cache_seconds = max(0, float(os.getenv("SCHEMA_CACHE_SECONDS", "300")))
         # MCP 写入查询和预览文件，管理 API 读取预览；容器部署时使用同一个私有卷。
         self.report_work_dir = os.getenv("REPORT_WORK_DIR", "/srv/report-work")
-        self.seed_demo = _bool("SEED_DEMO", True)
+        # 新项目只初始化 PostgreSQL 配置库，显式启用后才写入演示业务数据。
+        self.seed_demo = _bool("SEED_DEMO", False)
         # 演示 API 数据源的内部地址（compose 网络内 api 服务）
         self.demo_api_base_url = os.getenv("DEMO_API_BASE_URL", "http://api:8000/demo-api")
         self.mcp_port = int(os.getenv("MCP_PORT", "8001"))

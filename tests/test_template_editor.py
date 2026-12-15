@@ -20,7 +20,7 @@ def template_browser():
 
 @pytest.fixture
 def template_page(template_browser):
-    # 测试读取发布用资源，避免只验证源码而漏掉 Docker 实际加载的 bundle。
+    # 测试读取发布用资源，避免只验证源码而漏掉 Podman 容器实际加载的 bundle。
     assets = Path(next(iter(smartreportgen.__path__))) / "static/admin"
     page = template_browser.new_page()
     page.route("http://template-editor.test/", lambda route: route.fulfill(

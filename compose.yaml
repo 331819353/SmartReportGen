@@ -19,7 +19,7 @@ x-app-env: &app-env
   SCHEMA_CACHE_SECONDS: ${SCHEMA_CACHE_SECONDS:-300}
   # API 与 MCP 进程各自维护浏览器池，部署时可按资源调整并发数。
   SRG_BROWSER_WORKERS: ${SRG_BROWSER_WORKERS:-4}
-  SEED_DEMO: ${SEED_DEMO:-true}
+  SEED_DEMO: ${SEED_DEMO:-false}
   DEMO_READER_PASSWORD: ${DEMO_READER_PASSWORD:-demo_reader_pwd}
   APP_NAME: ${APP_NAME:-SmartReportGen}
   HAIER_IAM_HOST: ${HAIER_IAM_HOST:-https://iama.haier.net}
@@ -37,40 +37,46 @@ x-app-env: &app-env
 
 services:
   postgres:
-    image: pgvector/pgvector:pg16
+    # 固定 PostgreSQL 与 pgvector 版本，优先使用本机同名镜像。
+    image: docker.io/pgvector/pgvector:0.8.2-pg17
+    pull_policy: missing
     restart: unless-stopped
+    stop_grace_period: 60s
     environment:
       POSTGRES_USER: ${POSTGRES_USER:-report}
       POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-report}
       POSTGRES_DB: ${POSTGRES_DB:-smartreportgen}
       TZ: Asia/Shanghai
     volumes:
-      - pgdata:/var/lib/postgresql/data
+      - pgdata17:/var/lib/postgresql/data
     ports:
       - "127.0.0.1:${PG_HOST_PORT:-55433}:5432"
     healthcheck:
-      test: ["CMD-SHELL", "pg_isready -U $${POSTGRES_USER} -d $${POSTGRES_DB}"]
-      interval: 5s
-      timeout: 3s
-      retries: 20
+      # 只检测正式监听 TCP 的实例。为外接磁盘繁忙时的探测留出退出时间。
+      test: ["CMD-SHELL", "pg_isready -h 127.0.0.1 -t 10 -U \"$${POSTGRES_USER}\" -d \"$${POSTGRES_DB}\""]
+      interval: 10s
+      timeout: 15s
+      retries: 12
+      start_period: 30s
 
   api:
+    # API 与 MCP 共用本地构建的镜像，不向远程仓库请求应用镜像。
     build:
       context: .
-      dockerfile: app/Dockerfile
+      dockerfile: app/Containerfile
       args:
-        BASE_IMAGE: ${BASE_IMAGE:-python:3.12-slim}
-        BUILDER_BASE_IMAGE: ${BUILDER_BASE_IMAGE:-${BASE_IMAGE:-python:3.12-slim}}
-        RUNTIME_BASE_IMAGE: ${RUNTIME_BASE_IMAGE:-${BASE_IMAGE:-python:3.12-slim}}
+        BASE_IMAGE: ${BASE_IMAGE:-docker.io/library/python:3.12-slim}
+        BUILDER_BASE_IMAGE: ${BUILDER_BASE_IMAGE:-${BASE_IMAGE:-docker.io/library/python:3.12-slim}}
+        RUNTIME_BASE_IMAGE: ${RUNTIME_BASE_IMAGE:-${BASE_IMAGE:-docker.io/library/python:3.12-slim}}
         PIP_INDEX_URL: ${PIP_INDEX_URL:-https://pypi.org/simple}
         PIP_OFFLINE: ${PIP_OFFLINE:-0}
-    image: smartreportgen:latest
+    image: ${APP_IMAGE:-localhost/smartreportgen:latest}
+    pull_policy: never
     init: true
     restart: unless-stopped
     environment: *app-env
     volumes:
       - report-work:/srv/report-work
-    extra_hosts: ["host.docker.internal:host-gateway"]
     depends_on:
       postgres: { condition: service_healthy }
     healthcheck:
@@ -81,7 +87,8 @@ services:
       start_period: 30s
 
   mcp:
-    image: smartreportgen:latest
+    image: ${APP_IMAGE:-localhost/smartreportgen:latest}
+    pull_policy: never
     init: true
     restart: unless-stopped
     command: ["python", "-m", "smartreportgen.mcp_server"]
@@ -90,7 +97,6 @@ services:
       MCP_PORT: "8001"
     volumes:
       - report-work:/srv/report-work
-    extra_hosts: ["host.docker.internal:host-gateway"]
     depends_on:
       api: { condition: service_healthy }
     healthcheck:
@@ -101,7 +107,7 @@ services:
 
   # 统一发布管理台、IAM 登录和 MCP，两个后端各自在 Compose 网络中监听。
   gateway:
-    image: nginx:stable-alpine
+    image: ${NGINX_IMAGE:-docker.io/library/nginx:stable-alpine}
     restart: unless-stopped
     depends_on:
       api: { condition: service_healthy }
@@ -109,7 +115,7 @@ services:
     ports:
       - "${API_BIND:-127.0.0.1}:${API_HOST_PORT:-18600}:8080"
     volumes:
-      - ./deploy/nginx.conf:/etc/nginx/conf.d/default.conf:ro
+      - ./deploy/nginx.conf:/etc/nginx/conf.d/default.conf:ro,Z
     healthcheck:
       test: ["CMD", "wget", "-q", "-O", "/dev/null", "http://127.0.0.1:8080/healthz"]
       interval: 10s
@@ -117,5 +123,6 @@ services:
       retries: 12
 
 volumes:
-  pgdata:
+  # 按 PostgreSQL 主版本隔离数据目录，防止新实例挂载旧版本的卷。
+  pgdata17:
   report-work:

@@ -3,7 +3,7 @@ import { readFile, readdir, writeFile } from 'node:fs/promises';
 import { fileURLToPath } from 'node:url';
 import { join } from 'node:path';
 
-// 编辑器依赖按锁文件打包为本地资源。Docker 构建直接使用产物，无需安装 Node。
+// 编辑器依赖按锁文件打包为本地资源。Podman 构建直接使用产物，无需安装 Node。
 const cwd = fileURLToPath(new URL('.', import.meta.url));
 const output = '../../app/smartreportgen/static/admin/template-editor.bundle';
 const { metafile } = await build({

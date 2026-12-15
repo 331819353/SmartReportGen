@@ -10,20 +10,28 @@
 
 [主流程与 MCP 用法](skills/smart-report/SKILL.md) · [HTML 拼装指南](skills/smart-report/references/html-assembly.md)
 
-## 快速开始
+## 使用 Podman 快速开始
 
 ```bash
-cp .env.example .env          # 配置海尔 IAM、SECRET_KEY 与向量模型（详见 docs/DEPLOYMENT.md）
-docker compose up -d --build
+podman machine list          # 仅 macOS，先确认虚拟磁盘所在卷已挂载，按需启动虚拟机
+podman image ls              # 优先复用本机兼容的镜像
+podman compose version
+cp -n .env.example .env      # 首次部署时设置随机 SECRET_KEY、POSTGRES_PASSWORD 和海尔 IAM
+chmod 600 .env
+podman compose build api     # API 与 MCP 共用同一份本地镜像
+podman compose up -d --no-build --wait
+podman ps --filter name=smartreportgen
+curl -fsS http://127.0.0.1:18600/healthz
 ```
 
 | 服务 | 地址 | 说明 |
 |---|---|---|
 | 管理台 + REST API | http://localhost:18600 | 接入说明 `/api-guide`，Swagger `/docs` |
 | MCP | http://localhost:18600/mcp | Streamable HTTP，仅接受海尔 IAM Bearer 令牌 |
-| PostgreSQL(pgvector) | 127.0.0.1:55433 | 用户/库见 `.env` |
+| PostgreSQL 17 (pgvector 0.8.2) | 127.0.0.1:55433 | 用户/库见 `.env` |
 
-首次启动（`SEED_DEMO=true`）写入演示数据源与数据集：零售销售（PostgreSQL，只读账号 `demo_reader`）、供应链库存（PostgreSQL）、客服工单（HTTP API）三个业务场景。
+新项目默认 `SEED_DEMO=false`，只初始化 PostgreSQL 配置库及其 pgvector 扩展。启动不导入备份，不创建演示数据源或业务数据，也无需连接其他数据库。PostgreSQL 17 使用独立的 `pgdata17` 卷，后续启动会继续使用该卷。
+未配置海尔 IAM 时可检查主页和 `/healthz`。登录、受保护的 API 和 MCP 需要有效的 IAM 配置与凭证。
 报告默认使用内置经营报告样式。通用规则由管理员配置，个人场景样式由员工配置。`IAM_BOOTSTRAP_ADMINS` 中的工号首次登录即为管理员，其余员工首次登录或调用 MCP 时自动注册为普通用户。
 
 ### 接入 Agent（Claude Code / Codex / 其他）
@@ -65,7 +73,7 @@ AGENTS.md                   通用 agent 指引（Codex、Cursor、Copilot 等�
 integrations/               其他 agent 的 MCP 配置模板
 docs/DEPLOYMENT.md          部署文档
 docs/HTTP_API.md            HTTP 接入说明
-docker-compose.yml          gateway(统一入口) + api(管理台/REST) + mcp + postgres(pgvector)
+compose.yaml                gateway(统一入口) + api(管理台/REST) + mcp + postgres(pgvector)
 app/smartreportgen/
   api.py                    FastAPI：管理 API、管理台、报告浏览/下载、演示 API
   mcp_server.py             MCP 工具 + 令牌认证 + 内置技能（get_skill_guide / smart_report 提示词）

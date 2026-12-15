@@ -1,8 +1,8 @@
 """MCP 调试客户端：列出工具或调用一个工具。
 
 用法（在当前终端导出海尔 IAM access token 为 SMARTREPORT_TOKEN，再在 mcp 容器中运行）：
-  docker compose exec -T -e SMARTREPORT_TOKEN mcp python - list < scripts/mcp_call.py
-  docker compose exec -T -e SMARTREPORT_TOKEN mcp python - call search_business_scenarios '{"query":"分析各区域销售"}' < scripts/mcp_call.py
+  podman compose exec -T -e SMARTREPORT_TOKEN mcp python - list < scripts/mcp_call.py
+  podman compose exec -T -e SMARTREPORT_TOKEN mcp python - call search_business_scenarios '{"query":"分析各区域销售"}' < scripts/mcp_call.py
   # 参数也可以是 @文件（容器内路径），或 '-' 表示从环境变量 MCP_ARGS 读取
 环境变量：SMARTREPORT_TOKEN（必填）、MCP_URL（默认 http://localhost:8001/mcp）
 """
