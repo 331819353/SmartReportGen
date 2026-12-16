@@ -1,7 +1,14 @@
 name: smartreportgen
 
 x-app-env: &app-env
-  DATABASE_URL: postgresql://${POSTGRES_USER:-report}:${POSTGRES_PASSWORD:-report}@postgres:5432/${POSTGRES_DB:-smartreportgen}
+  # 只注入 .env 中的外部连接参数，API 与 MCP 共用同一套设置。
+  DATABASE_URL: ${DATABASE_URL:-}
+  POSTGRES_HOST: ${POSTGRES_HOST:-}
+  POSTGRES_PORT: ${POSTGRES_PORT:-5432}
+  POSTGRES_DB: ${POSTGRES_DB:-}
+  POSTGRES_USER: ${POSTGRES_USER:-}
+  POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-}
+  PG_SCHEMA: ${PG_SCHEMA-smartreportgen}
   SECRET_KEY: ${SECRET_KEY:-}
   PUBLIC_BASE_URL: ${PUBLIC_BASE_URL:-http://localhost:18600}
   MCP_PUBLIC_URL: ${MCP_PUBLIC_URL:-}
@@ -19,8 +26,7 @@ x-app-env: &app-env
   SCHEMA_CACHE_SECONDS: ${SCHEMA_CACHE_SECONDS:-300}
   # API 与 MCP 进程各自维护浏览器池，部署时可按资源调整并发数。
   SRG_BROWSER_WORKERS: ${SRG_BROWSER_WORKERS:-4}
-  SEED_DEMO: ${SEED_DEMO:-false}
-  DEMO_READER_PASSWORD: ${DEMO_READER_PASSWORD:-demo_reader_pwd}
+  SEED_DEMO: "false"
   APP_NAME: ${APP_NAME:-SmartReportGen}
   HAIER_IAM_HOST: ${HAIER_IAM_HOST:-https://iama.haier.net}
   HAIER_IAM_AUTHORIZE_HOST: ${HAIER_IAM_AUTHORIZE_HOST:-}
@@ -36,29 +42,6 @@ x-app-env: &app-env
   TZ: Asia/Shanghai
 
 services:
-  postgres:
-    # 固定 PostgreSQL 与 pgvector 版本，优先使用本机同名镜像。
-    image: docker.io/pgvector/pgvector:0.8.2-pg17
-    pull_policy: missing
-    restart: unless-stopped
-    stop_grace_period: 60s
-    environment:
-      POSTGRES_USER: ${POSTGRES_USER:-report}
-      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-report}
-      POSTGRES_DB: ${POSTGRES_DB:-smartreportgen}
-      TZ: Asia/Shanghai
-    volumes:
-      - pgdata17:/var/lib/postgresql/data
-    ports:
-      - "127.0.0.1:${PG_HOST_PORT:-55433}:5432"
-    healthcheck:
-      # 只检测正式监听 TCP 的实例。为外接磁盘繁忙时的探测留出退出时间。
-      test: ["CMD-SHELL", "pg_isready -h 127.0.0.1 -t 10 -U \"$${POSTGRES_USER}\" -d \"$${POSTGRES_DB}\""]
-      interval: 10s
-      timeout: 15s
-      retries: 12
-      start_period: 30s
-
   api:
     # API 与 MCP 共用本地构建的镜像，不向远程仓库请求应用镜像。
     build:
@@ -77,8 +60,6 @@ services:
     environment: *app-env
     volumes:
       - report-work:/srv/report-work
-    depends_on:
-      postgres: { condition: service_healthy }
     healthcheck:
       test: ["CMD", "python", "-c", "import urllib.request;urllib.request.urlopen('http://localhost:8000/healthz',timeout=3)"]
       interval: 10s
@@ -109,9 +90,10 @@ services:
   gateway:
     image: ${NGINX_IMAGE:-docker.io/library/nginx:stable-alpine}
     restart: unless-stopped
+    # 后端更新时重新解析上游容器地址。
     depends_on:
-      api: { condition: service_healthy }
-      mcp: { condition: service_healthy }
+      api: { condition: service_healthy, restart: true }
+      mcp: { condition: service_healthy, restart: true }
     ports:
       - "${API_BIND:-127.0.0.1}:${API_HOST_PORT:-18600}:8080"
     volumes:
@@ -123,6 +105,4 @@ services:
       retries: 12
 
 volumes:
-  # 按 PostgreSQL 主版本隔离数据目录，防止新实例挂载旧版本的卷。
-  pgdata17:
   report-work:

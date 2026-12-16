@@ -358,7 +358,7 @@ def save_business_scenario(
         if (roles_to_grant or emps_to_grant) and not acc.all:
             raise PermissionDenied("仅管理员可配置场景的角色或员工授权；个人场景创建后本人自动拥有访问权限")
         for emp_no in emps_to_grant:
-            if not db.fetchone("SELECT 1 AS x FROM permission.employee WHERE emp_no=%s", (emp_no,)):
+            if not db.fetchone(f"SELECT 1 AS x FROM {db.SCHEMA}.employee WHERE emp_no=%s", (emp_no,)):
                 raise repo.Invalid(f"工号 {emp_no} 未登记，请先在员工中添加")
 
         payload: dict[str, Any] = {
@@ -965,6 +965,8 @@ def build_app():
     app = mcp.streamable_http_app()
 
     async def health(_req):
+        """在线程池内检查外部配置库，避免同步驱动阻塞 MCP 事件循环。"""
+        await run_in_threadpool(db.check_database)
         return JSONResponse({"ok": True})
 
     app.add_route("/healthz", health)
@@ -973,8 +975,8 @@ def build_app():
 
 
 def main() -> None:
-    db.init_db()
-    repo.migrate_report_versions()
+    """核对已有配置库，加载词典后开始提供 MCP 服务。"""
+    db.wait_for_db()
     repo.load_custom_words()
     try:
         uvicorn.run(build_app(), host="0.0.0.0", port=settings.mcp_port, log_level="info")

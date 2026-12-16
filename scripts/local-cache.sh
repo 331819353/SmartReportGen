@@ -88,14 +88,13 @@ detect_platform() {
 
 # 使用完整镜像名，避免在 Podman 上触发短名称解析。网关和应用镜像与 compose.yaml 同步。
 PYTHON_IMAGE="docker.io/library/python:3.12-slim"
-PG_IMAGE="docker.io/pgvector/pgvector:0.8.2-pg17"
 NGINX_IMAGE="${NGINX_IMAGE:-$(read_env_var NGINX_IMAGE)}"
 NGINX_IMAGE="${NGINX_IMAGE:-docker.io/library/nginx:stable-alpine}"
 BUILDER_BASE_IMAGE="localhost/smartreportgen-builder-base:py3.12"
 RUNTIME_BASE_IMAGE="localhost/smartreportgen-runtime-base:py3.12"
 APP_IMAGE="${APP_IMAGE:-$(read_env_var APP_IMAGE)}"
 APP_IMAGE="${APP_IMAGE:-localhost/smartreportgen:latest}"
-UPSTREAM_IMAGES=("$PYTHON_IMAGE" "$PG_IMAGE" "$NGINX_IMAGE")
+UPSTREAM_IMAGES=("$PYTHON_IMAGE" "$NGINX_IMAGE")
 ALL_CACHED_IMAGES=("${UPSTREAM_IMAGES[@]}" "$BUILDER_BASE_IMAGE" "$RUNTIME_BASE_IMAGE")
 
 # 读取默认配置：显式环境变量 > .env > 内置默认
@@ -557,9 +556,9 @@ cmd_up() {
     cd "$ROOT"
     export NGINX_IMAGE APP_IMAGE
     if [ "${#COMPOSE_EXTRA_ARGS[@]}" -gt 0 ]; then
-      podman compose up -d --no-build --pull never "${COMPOSE_EXTRA_ARGS[@]}"
+      podman compose up -d --no-build --pull never "${COMPOSE_EXTRA_ARGS[@]}" api mcp gateway
     else
-      podman compose up -d --no-build --pull never
+      podman compose up -d --no-build --pull never api mcp gateway
     fi
   )
 }

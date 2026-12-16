@@ -15,7 +15,7 @@ from smartreportgen import mcp_server, repo, report_browser, report_data, report
 from smartreportgen.api import app
 from smartreportgen.auth import Principal
 from smartreportgen.config import settings
-from smartreportgen.connectors.api import APIConnector
+from tests.shared_postgres import query_fixture
 from smartreportgen.permission import Access
 
 
@@ -30,30 +30,27 @@ def document(*blocks):
 
 class ReportSnapshotsTest(unittest.TestCase):
     def setUp(self):
+        """在可回滚的共用 PostgreSQL 事务里准备当前测试查询的视图与授权。"""
         self.work = self.enterContext(tempfile.TemporaryDirectory())
         self.enterContext(patch.object(settings, "report_work_dir", self.work))
         self.owner = Principal("snapshot-owner")
-        self.access = Access(self.owner, tables={1: {"orders", "targets"}})
-        self.source = {"id": 12, "type": "api", "name": "测试数据源", "enabled": True}
+        self.access = Access(self.owner, tables={1: {"smartreportgen_test_orders", "smartreportgen_test_targets"}})
+        self.connector = self.enterContext(query_fixture({
+            "smartreportgen_test_orders": "SELECT i AS id, '华东'::text AS region, i AS value "
+                                          "FROM generate_series(1,11) i UNION ALL SELECT 99, '华南', 999",
+            "smartreportgen_test_targets": "SELECT * FROM (VALUES (1,5),(2,4)) AS t(id,expected)",
+        }))
+        self.source = {**self.connector.ds, "id": 12, "enabled": True}
         self.dataset = {"id": 1, "datasource_id": 12, "enabled": True, "tables": [
-            {"table_name": "Orders", "table_description": "实际", "row_filters": [
+            {"table_name": "smartreportgen_test_orders", "table_description": "实际", "row_filters": [
                 {"column": "region", "values": ["华东"]},
             ]},
-            {"table_name": "Targets", "table_description": "目标", "row_filters": []},
+            {"table_name": "smartreportgen_test_targets", "table_description": "目标", "row_filters": []},
         ]}
-        self.connector = APIConnector(self.source, "")
-        records = {
-            "Orders": [{"id": i, "region": "华东", "value": i} for i in range(1, 12)] + [
-                {"id": 99, "region": "华南", "value": 999},
-            ],
-            "Targets": [{"id": 1, "expected": 5}, {"id": 2, "expected": 4}],
-        }
-        self.connector._fetch_pages = lambda table: (records[table], "fixture", True)
         self.enterContext(patch.object(mcp_server, "_access", return_value=self.access))
         self.enterContext(patch.object(mcp_server.repo, "get_dataset", return_value=self.dataset))
         self.enterContext(patch.object(mcp_server.repo, "get_datasource", return_value=self.source))
         self.enterContext(patch.object(report_queries, "access_for", return_value=self.access))
-        self.addCleanup(self.connector.close)
         self.enterContext(patch.object(mcp_server.services, "datasource_for_dataset", return_value=self.source))
         self.enterContext(patch.object(mcp_server.services, "get_connector", return_value=self.connector))
         self.enterContext(patch.object(repo, "require_report_template", side_effect=self._require_template))
@@ -69,16 +66,16 @@ class ReportSnapshotsTest(unittest.TestCase):
     def test_multi_table_inventory_and_join_enforce_same_scope(self):
         first = mcp_server.describe_tables(1, None, limit=1)
         second = mcp_server.describe_tables(1, None, offset=first["next_offset"])
-        self.assertEqual([first["tables"][0]["table_name"], second["tables"][0]["table_name"]], ["Orders", "Targets"])
+        self.assertEqual([first["tables"][0]["table_name"], second["tables"][0]["table_name"]], ["smartreportgen_test_orders", "smartreportgen_test_targets"])
         self.assertIsNone(second["next_offset"])
         self.assertNotIn("rows", second["tables"][0])
-        sql = "SELECT SUM(Orders.value), SUM(Targets.expected) FROM Orders JOIN Targets USING (id)"
+        sql = "SELECT SUM(smartreportgen_test_orders.value), SUM(smartreportgen_test_targets.expected) FROM smartreportgen_test_orders JOIN smartreportgen_test_targets USING (id)"
         joined = mcp_server.run_query(1, sql, None)
-        self.assertCountEqual(joined["tables_used"], ["Orders", "Targets"])
+        self.assertCountEqual(joined["tables_used"], ["smartreportgen_test_orders", "smartreportgen_test_targets"])
         self.assertEqual(joined["rows"], [[3, 9]])
-        self.access.tables[1].remove("targets")
+        self.access.tables[1].remove("smartreportgen_test_targets")
         self.assertEqual(mcp_server.describe_tables(1, None)["total"], 1)
-        self.assertEqual(mcp_server.describe_tables(1, None, ["Targets"])["error_type"], "permission_denied")
+        self.assertEqual(mcp_server.describe_tables(1, None, ["smartreportgen_test_targets"])["error_type"], "permission_denied")
         denied = mcp_server.run_query(1, sql, None, snapshot=True)
         self.assertEqual(denied["error_type"], "permission_denied")
         self.assertEqual(list(Path(self.work).iterdir()), [])
@@ -89,9 +86,9 @@ class ReportSnapshotsTest(unittest.TestCase):
         self.addCleanup(report_browser.close_pool)
         # 两个独立模块并发取数，快照发布后仍能在同一离线文档中完整读取各自的数据。
         with ThreadPoolExecutor(max_workers=2) as pool:
-            orders_job = pool.submit(mcp_server.run_query, 1, "SELECT * FROM Orders ORDER BY id", None,
+            orders_job = pool.submit(mcp_server.run_query, 1, "SELECT * FROM smartreportgen_test_orders ORDER BY id", None,
                                      snapshot=True, sample_rows=2)
-            targets_job = pool.submit(mcp_server.run_query, 1, "SELECT * FROM Targets", None,
+            targets_job = pool.submit(mcp_server.run_query, 1, "SELECT * FROM smartreportgen_test_targets", None,
                                       snapshot=True, sample_rows=0)
             orders, targets = orders_job.result(), targets_job.result()
         self.assertNotEqual(orders["snapshot_id"], targets["snapshot_id"])
@@ -121,7 +118,7 @@ class ReportSnapshotsTest(unittest.TestCase):
             self.assertEqual(client.get(path).status_code, 401)
 
     def test_refuse_truncated_query_and_keep_small_sample(self):
-        result = mcp_server.run_query(1, "SELECT * FROM Orders", None, limit=3, snapshot=True)
+        result = mcp_server.run_query(1, "SELECT * FROM smartreportgen_test_orders", None, limit=3, snapshot=True)
         self.assertTrue(result["truncated"])
         self.assertEqual(result["row_count"], 3)
         self.assertNotIn("snapshot_id", result)
@@ -157,7 +154,7 @@ class ReportSnapshotsTest(unittest.TestCase):
 
     def test_reject_snapshot_id_conflicts_during_preview_and_save(self):
         snapshot = report_data.save_query(self.owner.emp_no, ["value"], [[42]], 0, origin={
-            "scope": report_queries.scope_for(1, self.dataset, self.source, ["Orders"])
+            "scope": report_queries.scope_for(1, self.dataset, self.source, ["smartreportgen_test_orders"])
         })
         data = block("forecast", snapshot["snapshot_id"])
         for draft in (
@@ -228,11 +225,12 @@ class ReportSnapshotsTest(unittest.TestCase):
             report_data.embed(skeleton, "editor", ambiguous_base)
 
     def test_snapshot_query_returns_up_to_200_sample_rows_without_truncation(self):
-        big_connector = APIConnector(self.source, "")
-        big_rows = {"Orders": [{"id": i, "region": "华东", "value": i} for i in range(1, 101)]}
-        big_connector.fetch = big_rows.__getitem__
-        with patch.object(mcp_server.services, "get_connector", return_value=big_connector):
-            res = mcp_server.run_query(1, "SELECT id, region, value FROM Orders ORDER BY id",
+        self.dataset["tables"][0]["table_name"] = "smartreportgen_test_many_orders"
+        self.access.tables[1].add("smartreportgen_test_many_orders")
+        with query_fixture({"smartreportgen_test_many_orders":
+                            "SELECT i AS id, '华东'::text AS region, i AS value FROM generate_series(1,100) i"}) as big, \
+                patch.object(mcp_server.services, "get_connector", return_value=big):
+            res = mcp_server.run_query(1, "SELECT id, region, value FROM smartreportgen_test_many_orders ORDER BY id",
                                        None, snapshot=True, sample_rows=100)
         self.assertTrue(res["ok"], res)
         self.assertEqual(res["row_count"], 100)

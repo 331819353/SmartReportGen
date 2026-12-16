@@ -17,7 +17,7 @@
 ## 开发本仓库
 
 - 服务代码：`app/smartreportgen/`（FastAPI 管理 API + MCP 服务）。部署与配置：`docs/DEPLOYMENT.md`。
-- 本机使用 Podman。macOS 启动虚拟机之前先确认外接卷 SBHui 已挂载，再用 `podman image ls` 查看并优先复用本机镜像。新项目默认仅初始化 PostgreSQL 配置库，保持 `SEED_DEMO=false`。
-- 修改后执行 `podman compose build api && podman compose up -d --no-build`。已保存的报告是快照，变更报告内容时保存新版本。
+- 本机使用 Podman。macOS 启动虚拟机之前先确认外接卷 SBHui 已挂载，再用 `podman image ls` 查看并优先复用本机镜像。外部 PostgreSQL 的地址、端口、库名、账号和项目 Schema 在项目根目录 `.env` 配置。API 在 `PG_SCHEMA` 内自行维护表、索引和迁移，MCP 使用相同配置。保持 `SEED_DEMO=false`。
+- 修改后执行 `podman compose build api && podman compose up -d --no-build --wait api mcp gateway`。仅启动应用服务。已保存的报告是快照，变更报告内容时保存新版本。
 - 技能只维护 `skills/smart-report/` 这一份；镜像构建时会被复制进 MCP 服务，修改后需要重新构建。
 - 调试 MCP：在当前终端导出 `SMARTREPORT_TOKEN` 后，运行 `podman compose exec -T -e SMARTREPORT_TOKEN mcp python - call <tool> '<json参数>' < scripts/mcp_call.py`。

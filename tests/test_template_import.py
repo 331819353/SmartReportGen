@@ -9,7 +9,7 @@ from unittest.mock import patch
 
 from fastapi.testclient import TestClient
 
-from smartreportgen import api, auth, iam, repo
+from smartreportgen import api, auth, db, iam, repo
 from smartreportgen.auth import Principal
 from smartreportgen.permission import Access
 
@@ -72,16 +72,16 @@ class _FakeCursor:
 
     def _run(self, sql: str, params):
         norm = " ".join(sql.split())
-        if norm.startswith("SELECT access_level FROM report_template.report_template_share"):
+        if norm.startswith(f"SELECT access_level FROM {db.SCHEMA}.report_template_share"):
             return
-        if norm.startswith("SELECT id, business_scenario") and "FROM dataset.dataset WHERE id=%s" in norm:
+        if norm.startswith("SELECT id, business_scenario") and f"FROM {db.SCHEMA}.dataset WHERE id=%s" in norm:
             ds_id = int(params[0])
             ds = self.store.datasets.get(ds_id)
             if ds:
                 self.rows = [copy.deepcopy(ds)]
             return
 
-        if "FROM report_template.report_template WHERE dataset_id=%s AND name=%s AND created_by=%s" in norm:
+        if f"FROM {db.SCHEMA}.report_template WHERE dataset_id=%s AND name=%s AND created_by=%s" in norm:
             dataset_id, name, created_by = params
             matches = [
                 t for t in self.store.templates.values()
@@ -92,14 +92,14 @@ class _FakeCursor:
                 self.rows = [{"id": matches[0]["id"]}]
             return
 
-        if norm.startswith("SELECT * FROM report_template.report_template WHERE id=%s"):
+        if norm.startswith(f"SELECT * FROM {db.SCHEMA}.report_template WHERE id=%s"):
             tpl_id = int(params[0])
             tpl = self.store.templates.get(tpl_id)
             if tpl:
                 self.rows = [copy.deepcopy(tpl)]
             return
 
-        if norm.startswith("INSERT INTO report_template.report_template("):
+        if norm.startswith(f"INSERT INTO {db.SCHEMA}.report_template("):
             name, dataset_id, user_req, goal, summary_txt, md, summary_json, created_by, tpl_type = params
             tpl_id = self.store.next_id
             self.store.next_id += 1
@@ -122,7 +122,7 @@ class _FakeCursor:
             self.rows = [{"id": tpl_id}]
             return
 
-        if norm.startswith("UPDATE report_template.report_template SET"):
+        if norm.startswith(f"UPDATE {db.SCHEMA}.report_template SET"):
             name, dataset_id, user_req, goal, summary_txt, md, summary_json, version, tpl_id = params
             tpl = self.store.templates[int(tpl_id)]
             summary_obj = copy.deepcopy(summary_json.obj) if hasattr(summary_json, "obj") else copy.deepcopy(summary_json)
@@ -140,7 +140,7 @@ class _FakeCursor:
             })
             return
 
-        if norm.startswith("INSERT INTO report_template.report_template_version"):
+        if norm.startswith(f"INSERT INTO {db.SCHEMA}.report_template_version"):
             tpl_id, version, md = params
             key = (int(tpl_id), int(version))
             if key not in self.store.versions:
@@ -152,7 +152,7 @@ class _FakeCursor:
                 }
             return
 
-        if "FROM report_template.report_template t LEFT JOIN dataset.dataset d" in norm:
+        if f"FROM {db.SCHEMA}.report_template t LEFT JOIN {db.SCHEMA}.dataset d" in norm:
             tpl_id = int(params[0])
             if tpl_id in self.store.templates:
                 self.rows = [self.store._template_row(tpl_id)]
