@@ -32,7 +32,6 @@ ENV_FILE="$ROOT/.env"
 REQUIREMENTS_FILE="${REQUIREMENTS_FILE:-$ROOT/app/requirements.txt}"
 
 PYTHON_IMAGE="python:3.12-slim"
-PG_IMAGE="pgvector/pgvector:pg16"
 NGINX_IMAGE="nginx:stable-alpine"
 BUILDER_BASE_IMAGE="smartreportgen-builder-base:py3.12"
 RUNTIME_BASE_IMAGE="smartreportgen-runtime-base:py3.12"
@@ -40,13 +39,11 @@ APP_IMAGE="${APP_IMAGE:-smartreportgen:latest}"
 
 UPSTREAM_IMAGES=(
   "$PYTHON_IMAGE"
-  "$PG_IMAGE"
   "$NGINX_IMAGE"
 )
 
 ALL_CACHED_IMAGES=(
   "$PYTHON_IMAGE"
-  "$PG_IMAGE"
   "$NGINX_IMAGE"
   "$BUILDER_BASE_IMAGE"
   "$RUNTIME_BASE_IMAGE"

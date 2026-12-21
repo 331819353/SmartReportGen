@@ -23,14 +23,13 @@
                            └───────┬──────────┘                 AI 网关（Embedding）· 海尔 IAM（单点登录、核实工号）
                                    ▼
                     ┌───────────────────────────────┐
-                    │ postgres（pgvector/pg16）       │  元数据：datasource / dataset / style_rule /
-                    │ 卷 pgdata                      │  report_template / report / permission / sys
+                    │ 全局 PostgreSQL（pgvector）     │  元数据：datasource / dataset / style_rule /
+                    │ host.containers.internal:5432  │  report_template / report / permission / sys
                     └───────────────────────────────┘
 ```
 
 | 服务 | 镜像 | 容器端口 | 默认宿主机绑定 | 说明 |
 |---|---|---|---|---|
-| `postgres` | `pgvector/pgvector:pg16` | 5432 | `127.0.0.1:55433` | 元数据库，数据在卷 `pgdata` |
 | `gateway` | `nginx:stable-alpine` | 8080 | `127.0.0.1:18600` | 管理台、报告、IAM 登录和 MCP 的统一入口 |
 | `api` | `smartreportgen:latest`（本仓库构建） | 8000 | Compose 内网 | 管理台、管理 API（`/docs`）、报告浏览 `/reports/{id}`、健康检查 `/healthz` |
 | `mcp` | 同上，启动命令不同 | 8001 | Compose 内网 | MCP（`/mcp`），健康检查 `/healthz` |
@@ -43,7 +42,7 @@
 |---|---|
 | 系统 | Linux x86_64 / arm64，或 macOS（Docker Desktop / OrbStack） |
 | Docker | Docker Engine ≥ 24，Compose v2（`docker compose`） |
-| 资源 | 最低 2 vCPU / 4 GB 内存 / 10 GB 磁盘。空闲时实测内存约：api 135 MB、mcp 130 MB、postgres 40 MB；报告渲染时按查询数据量增加 |
+| 资源 | 最低 2 vCPU / 4 GB 内存 / 10 GB 磁盘。空闲时实测内存约：api 135 MB、mcp 130 MB；报告渲染时按查询数据量增加 |
 | 镜像体积 | 应用镜像包含 Chromium 和中日韩字体，用于服务端离线验收。构建后通过 `docker image ls` 查看当前平台的镜像大小 |
 | 构建期网络 | 访问 Debian 软件源、PyPI 和 Docker Hub，或使用内网镜像。详见[第 7 节：内网 / 离线部署](#7-内网--离线部署) |
 | 运行期网络 | 容器能访问：业务数据源、AI 网关（向量接口）、海尔 IAM（`HAIER_IAM_HOST`）。用户浏览器能访问 IAM 登录页。报告页面的 ECharts 已内置，**浏览器无需外网** |
@@ -87,7 +86,7 @@ EMBEDDING_QUERY_INSTRUCTION="Instruct: 根据用户的数据分析需求，检�
 ```bash
 chmod 600 .env
 docker compose up -d --build
-docker compose ps          # 确认 gateway、api、mcp、postgres 均为 healthy
+docker compose ps          # 确认 gateway、api、mcp 均为 healthy
 docker compose logs -f api # 首次启动可看到建表、迁移与向量化日志
 ```
 
@@ -101,8 +100,7 @@ docker compose logs -f api # 首次启动可看到建表、迁移与向量化日
 
 | 变量 | 默认 | 说明 |
 |---|---|---|
-| `POSTGRES_USER` / `POSTGRES_PASSWORD` / `POSTGRES_DB` | report / report / smartreportgen | 元数据库账号（首次初始化卷时生效） |
-| `PG_HOST_PORT` | 55433 | PG 映射到宿主机 127.0.0.1 的端口（只用于运维，可删除该映射） |
+| `PG_USER` / `PG_PASSWORD` / `PG_DB` | aidata_fi / （全局密码） / smartreportgen | 元数据库账号：全局 PostgreSQL（宿主机 127.0.0.1:5432，容器内经 host.containers.internal 访问），不再随本 compose 启动 postgres 容器 |
 | `SECRET_KEY` | 空（自动生成） | 数据源密码/令牌的 Fernet 加密密钥来源 |
 | `APP_NAME` | SmartReportGen | 页面与报告页脚显示名 |
 | `API_BIND` / `API_HOST_PORT` | 127.0.0.1 / 18600 | 管理台、IAM 登录和 MCP 共用的宿主机监听地址与端口 |
@@ -229,7 +227,7 @@ IAM 接口约定（与海尔 IAM 实际行为一致）：
 6. **数据源账号只读**：系统自带只读 SQL 校验、表级权限、查询超时与行数上限，但这些是第二道防线。数据源账号本身必须只有 SELECT 权限。
 7. **不加载演示数据**：`SEED_DEMO=false`。若已加载，可在管理台删除演示数据集、数据源、员工，然后清理演示库对象（不可恢复，先备份）：
    ```bash
-   docker compose exec postgres psql -U report -d smartreportgen -c "DROP SCHEMA demo_retail, demo_supply CASCADE; DROP ROLE demo_reader;"
+   docker run --rm -i postgres:16-alpine psql -h 127.0.0.1 -p 5432 -U aidata_fi -d smartreportgen -c "DROP SCHEMA demo_retail, demo_supply CASCADE; DROP ROLE demo_reader;"
    ```
 8. **备份**：按[第 9.2 节：备份与恢复](#92-备份与恢复)配置每日 `pg_dump`。
 
@@ -284,7 +282,7 @@ scripts/local-cache.sh load
 ```
 
 缓存默认保存在 `local-cache/`（已加入 `.gitignore`，不进 Git），按架构隔离目录结构如下：
-- `local-cache/images/<platform>/`：`python:3.12-slim`、`pgvector/pgvector:pg16`、`nginx:stable-alpine` 以及预制底座 `smartreportgen-builder-base:py3.12`、`smartreportgen-runtime-base:py3.12` 的 `.tar.gz` 归档（由 `app/Dockerfile.base` 构建）。
+- `local-cache/images/<platform>/`：`python:3.12-slim`、`nginx:stable-alpine` 以及预制底座 `smartreportgen-builder-base:py3.12`、`smartreportgen-runtime-base:py3.12` 的 `.tar.gz` 归档（由 `app/Dockerfile.base` 构建）。
 - `local-cache/wheels/<platform>-py312/`：`app/requirements.txt` 及其全部传递依赖预编好的 `.whl` 文件。
 
 常用自定义选项（也可直接写入 `.env`）：
@@ -301,8 +299,8 @@ scripts/local-cache.sh load
 - **离线迁移镜像**：在能联网的机器上构建并导出，到目标机导入：
   ```bash
   docker compose build
-  docker compose pull gateway postgres
-  docker save smartreportgen:latest pgvector/pgvector:pg16 nginx:stable-alpine | gzip > smartreportgen-images.tar.gz
+  docker compose pull gateway
+  docker save smartreportgen:latest nginx:stable-alpine | gzip > smartreportgen-images.tar.gz
   # 目标机：
   gunzip -c smartreportgen-images.tar.gz | docker load
   docker compose up -d          # 不带 --build
@@ -354,10 +352,10 @@ docker compose up -d
 ```bash
 # 备份（建议每日定时）
 mkdir -p backup
-docker compose exec -T postgres pg_dump -U report -d smartreportgen -Fc > backup/smartreportgen-$(date +%F).dump
+docker run --rm -i postgres:16-alpine pg_dump -d "postgresql://aidata_fi:<密码>@127.0.0.1:5432/smartreportgen" -Fc > backup/smartreportgen-$(date +%F).dump
 
 # 恢复到空库（会覆盖同名对象）
-docker compose exec -T postgres pg_restore -U report -d smartreportgen --clean --if-exists < backup/smartreportgen-2026-11-12.dump
+docker run --rm -i postgres:16-alpine pg_restore --clean --if-exists -d "postgresql://aidata_fi:<密码>@127.0.0.1:5432/smartreportgen" < backup/smartreportgen-2026-11-12.dump
 docker compose restart api mcp
 ```
 

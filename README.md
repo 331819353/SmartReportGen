@@ -21,7 +21,7 @@ docker compose up -d --build
 |---|---|---|
 | 管理台 + REST API | http://localhost:18600 | 接入说明 `/api-guide`，Swagger `/docs` |
 | MCP | http://localhost:18600/mcp | Streamable HTTP，仅接受海尔 IAM Bearer 令牌 |
-| PostgreSQL(pgvector) | 127.0.0.1:55433 | 用户/库见 `.env` |
+| PostgreSQL(pgvector，全局服务) | 127.0.0.1:5432 | 用户 `aidata_fi` / 库 `smartreportgen`，见 `.env` |
 
 首次启动（`SEED_DEMO=true`）写入演示数据源与数据集：零售销售（PostgreSQL，只读账号 `demo_reader`）、供应链库存（PostgreSQL）、客服工单（HTTP API）三个业务场景。
 报告默认使用内置经营报告样式。通用规则由管理员配置，个人场景样式由员工配置。`IAM_BOOTSTRAP_ADMINS` 中的工号首次登录即为管理员，其余员工首次登录或调用 MCP 时自动注册为普通用户。
@@ -65,7 +65,7 @@ AGENTS.md                   通用 agent 指引（Codex、Cursor、Copilot 等�
 integrations/               其他 agent 的 MCP 配置模板
 docs/DEPLOYMENT.md          部署文档
 docs/HTTP_API.md            HTTP 接入说明
-docker-compose.yml          gateway(统一入口) + api(管理台/REST) + mcp + postgres(pgvector)
+docker-compose.yml          gateway(统一入口) + api(管理台/REST) + mcp（元数据库使用全局 PostgreSQL）
 app/smartreportgen/
   api.py                    FastAPI：管理 API、管理台、报告浏览/下载、演示 API
   mcp_server.py             MCP 工具 + 令牌认证 + 内置技能（get_skill_guide / smart_report 提示词）
