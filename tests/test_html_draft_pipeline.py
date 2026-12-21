@@ -8,7 +8,6 @@ import os
 from pathlib import Path
 from uuid import UUID, uuid4
 
-import httpx
 import pytest
 from fastapi.testclient import TestClient
 from markdown_it import MarkdownIt
@@ -19,14 +18,15 @@ from smartreportgen import style_preview
 from smartreportgen.api import app
 from smartreportgen.auth import Principal
 from smartreportgen.config import settings
-from smartreportgen.connectors.api import APIConnector
+from tests.shared_postgres import query_fixture
 from smartreportgen.permission import Access, PermissionDenied, access_for
 
 OWNER = Principal("draft-author")
 DATASET = {"id": 91, "datasource_id": 12, "business_scenario": "营业额", "enabled": True,
-           "tables": [{"table_name": "facts", "row_filters": [{"column": "region", "values": ["华东"]}]}]}
-SOURCE = {"id": 12, "type": "api", "enabled": True, "name": "测试接口", "updated_at": "fixture"}
-SCOPE = report_queries.scope_for(91, DATASET, SOURCE, ["facts"])
+           "tables": [{"table_name": "smartreportgen_test_metrics", "row_filters": [{"column": "region", "values": ["华东"]}]}]}
+SOURCE = {"id": 12, "type": "postgresql", "enabled": True, "name": "共用 PG 测试", "updated_at": "fixture",
+          "config": {"search_path": settings.pg_search_path}}
+SCOPE = report_queries.scope_for(91, DATASET, SOURCE, ["smartreportgen_test_metrics"])
 
 
 @pytest.fixture(autouse=True)
@@ -44,7 +44,7 @@ def chromium():
 
 @pytest.fixture
 def facts(monkeypatch):
-    access = Access(OWNER, tables={91: {"facts"}})
+    access = Access(OWNER, tables={91: {"smartreportgen_test_metrics"}})
     monkeypatch.setattr(mcp, "_access", lambda ctx: access)
     monkeypatch.setattr(report_queries, "access_for", lambda principal: access)
     monkeypatch.setattr(report_pipeline, "access_for", lambda principal: access)
@@ -91,15 +91,12 @@ def _populate(draft_id):
 
 
 def test_aggregate_snapshot_keeps_table_and_row_scope(facts, monkeypatch):
-    connector = APIConnector(SOURCE, "")
-    records = {"facts": [
-        {"region": "华东", "amount": 11}, {"region": "华北", "amount": 999}, {"region": "华东", "amount": 12}
-    ]}
-    connector._fetch_pages = lambda table: (records[table], "fixture", True)
-    monkeypatch.setattr(services, "get_connector", lambda source: connector)
-    monkeypatch.setattr(services, "datasource_for_dataset", lambda dataset: SOURCE)
-    try:
-        result = mcp.run_query(91, "SELECT region, SUM(amount) * 2 AS total FROM facts GROUP BY region ORDER BY total LIMIT 2",
+    """在共用 PG 视图内验证快照只含当前员工可见范围，并再次检查撤销后的权限。"""
+    with query_fixture({"smartreportgen_test_metrics": """
+            SELECT * FROM (VALUES ('华东',11), ('华北',999), ('华东',12)) AS t(region,amount)"""}) as connector:
+        monkeypatch.setattr(services, "get_connector", lambda source: connector)
+        monkeypatch.setattr(services, "datasource_for_dataset", lambda dataset: SOURCE)
+        result = mcp.run_query(91, "SELECT region, SUM(amount) * 2 AS total FROM smartreportgen_test_metrics GROUP BY region ORDER BY total LIMIT 2",
                                None, snapshot=True)
         assert result["ok"], result
         assert result["sample_rows"] == [["华东", 46]]
@@ -109,16 +106,14 @@ def test_aggregate_snapshot_keeps_table_and_row_scope(facts, monkeypatch):
         facts[0].tables.clear()
         with pytest.raises(PermissionDenied):
             report_queries.validate_scopes([SCOPE], OWNER)
-        denied = mcp.run_query(91, "SELECT SUM(amount) FROM facts", None, snapshot=True)
+        denied = mcp.run_query(91, "SELECT SUM(amount) FROM smartreportgen_test_metrics", None, snapshot=True)
         assert denied["error_type"] == "permission_denied" and denied["timing"]["request_id"]
-    finally:
-        connector.close()
 
 
 def test_scope_rechecks_row_filters_and_physical_target(facts, monkeypatch):
     source = {"id": 12, "type": "postgresql", "enabled": True, "updated_at": "v1",
               "config": {"host": "db.internal", "port": 5432, "database": "bi"}}
-    scope = report_queries.scope_for(91, DATASET, source, ["facts"])
+    scope = report_queries.scope_for(91, DATASET, source, ["smartreportgen_test_metrics"])
     rotated = {**source, "updated_at": "v2"}
     monkeypatch.setattr(repo, "get_datasource", lambda id: rotated)
     report_queries.validate_scopes([scope], OWNER)
@@ -129,7 +124,7 @@ def test_scope_rechecks_row_filters_and_physical_target(facts, monkeypatch):
     with pytest.raises(PermissionDenied):
         report_queries.validate_scopes([scope], OWNER)
     rotated["config"] = source["config"]
-    monkeypatch.setattr(repo, "get_dataset", lambda id: {**DATASET, "tables": [{"table_name": "facts", "row_filters": []}]})
+    monkeypatch.setattr(repo, "get_dataset", lambda id: {**DATASET, "tables": [{"table_name": "smartreportgen_test_metrics", "row_filters": []}]})
     with pytest.raises(PermissionDenied):
         report_queries.validate_scopes([scope], OWNER)
 
@@ -147,31 +142,21 @@ def test_style_preview_still_uses_active_theme_in_chromium(monkeypatch):
 
 
 def test_official_metric_batch_still_uses_one_source_revision_and_authorized_range(monkeypatch):
-    url = "https://example.invalid/facts"
-    source = {**SOURCE, "config": {"endpoints": {"facts": {
-        "path": url, "records_path": "items", "revision_path": "version",
-        "pagination": {"cursor_param": "cursor", "next_cursor_path": "next", "total_path": "total"},
-        "column_types": {"actual": "DECIMAL(28, 20)", "target": "DECIMAL(28, 20)"},
-    }}}}
-    metric = {"table": "facts", "op": "ratio_of_sums", "field": "actual", "denominator": "target",
+    """批次内的官方指标由 PG 在同一只读快照中计算，验证小数精度和授权范围。"""
+    metric = {"table": "smartreportgen_test_metrics", "op": "ratio_of_sums", "field": "actual", "denominator": "target",
               "dimensions": ["region"], "scale": "decimal"}
     dataset = {**DATASET, "semantic_metrics": {"attainment": metric}}
-    pages = iter(httpx.Response(200, request=httpx.Request("GET", url), json=page) for page in (
-        {"items": [{"region": "华东", "actual": "0.99999999999999999999", "target": 1}], "next": "two", "total": 2, "version": 7},
-        {"items": [{"region": "华北", "actual": 1000, "target": 1}], "next": None, "total": 2, "version": 7},
-    ))
-    connector = APIConnector(source, "")
-    monkeypatch.setattr(report_queries, "get_connector", lambda _: connector)
-    monkeypatch.setattr("smartreportgen.connectors.api.httpx.request", lambda *a, **kw: next(pages))
-    try:
-        queries = {"overall": report_queries.QueryPlan(table="facts", metrics=["attainment"]),
-                   "by_region": report_queries.QueryPlan(table="facts", dimensions=["region"], metrics=["attainment"])}
-        result = report_queries.capture(91, dataset, source, {"facts"}, OWNER.emp_no, queries, {}, 100)
+    with query_fixture({"smartreportgen_test_metrics": """
+            SELECT * FROM (VALUES ('华东',0.99999999999999999999::numeric(28,20),1::numeric(28,20)),
+                                  ('华北',1000,1)) AS t(region,actual,target)"""}) as connector:
+        monkeypatch.setattr(report_queries, "get_connector", lambda _: connector)
+        queries = {"overall": report_queries.QueryPlan(table="smartreportgen_test_metrics", metrics=["attainment"]),
+                   "by_region": report_queries.QueryPlan(table="smartreportgen_test_metrics", dimensions=["region"], metrics=["attainment"])}
+        result = report_queries.capture(91, dataset, SOURCE, {"smartreportgen_test_metrics"}, OWNER.emp_no, queries, {}, 100)
+        assert {item["consistency"] for item in result.values()} == {"read_only_snapshot"}
         assert result["by_region"]["sample_rows"] == [["华东", {"$decimal": "0.99999999999999999999"}]]
         with pytest.raises(PermissionDenied):
-            report_queries.capture(91, dataset, source, set(), OWNER.emp_no, queries, {}, 100)
-    finally:
-        connector.close()
+            report_queries.capture(91, dataset, SOURCE, set(), OWNER.emp_no, queries, {}, 100)
 
 
 def test_batch_is_atomic_and_parallel_updates_keep_order_and_isolation(facts):
@@ -302,31 +287,25 @@ def test_same_runtime_resource_failure_is_attributed_to_both_sections(facts):
 
 
 @pytest.fixture
-def postgres(monkeypatch):
-    url = os.environ.get("SRG_TEST_DATABASE_URL")
-    if not url:
-        pytest.skip("设置 SRG_TEST_DATABASE_URL 可运行独立 PostgreSQL 测试")
-    monkeypatch.setattr(settings, "database_url", url)
-    db.init_db()
+def postgres(monkeypatch, shared_postgres):
+    """仅在外层回滚事务中准备本次测试的员工、共享权限与场景。"""
     suffix = uuid4().hex[:8]
     author, editor, viewer, outsider = (Principal(f"{role}-{suffix}") for role in ("author", "editor", "viewer", "outsider"))
     with db.conn() as conn, conn.transaction():
-        source = conn.execute("INSERT INTO datasource.datasource(name,type) VALUES (%s,'api') RETURNING id",
+        source = conn.execute(f"INSERT INTO {db.SCHEMA}.datasource(name,type) VALUES (%s,'postgresql') RETURNING id",
                               (suffix,)).fetchone()["id"]
-        dataset = conn.execute("INSERT INTO dataset.dataset(business_scenario,datasource_id) VALUES (%s,%s) RETURNING id",
+        dataset = conn.execute(f"INSERT INTO {db.SCHEMA}.dataset(business_scenario,datasource_id) VALUES (%s,%s) RETURNING id",
                                (suffix, source)).fetchone()["id"]
-        conn.execute("INSERT INTO dataset.dataset_table(dataset_id,table_name) VALUES (%s,'facts')", (dataset,))
+        conn.execute(f"INSERT INTO {db.SCHEMA}.dataset_table(dataset_id,table_name) VALUES (%s,'facts')", (dataset,))
         for who in (author, editor, viewer, outsider):
-            conn.execute("INSERT INTO permission.employee(emp_no) VALUES (%s)", (who.emp_no,))
+            conn.execute(f"INSERT INTO {db.SCHEMA}.employee(emp_no) VALUES (%s)", (who.emp_no,))
         for who in (author, editor, viewer):
-            conn.execute("INSERT INTO permission.table_grant(subject_type,subject,dataset_id,table_name) "
+            conn.execute(f"INSERT INTO {db.SCHEMA}.table_grant(subject_type,subject,dataset_id,table_name) "
                          "VALUES ('employee',%s,%s,'facts')", (who.emp_no, dataset))
     identity = [author]
     monkeypatch.setattr(mcp, "_access", lambda ctx: access_for(identity[0]))
     monkeypatch.setattr("smartreportgen.api.auth.verify_bearer", lambda authorization: identity[0])
     yield identity, author, editor, viewer, outsider, dataset
-    db.pool().close()
-    db._pool = None
 
 
 def test_legacy_free_template_preserves_layout_and_bindings_as_literal_code():
@@ -391,9 +370,9 @@ def test_postgres_templates_versions_download_merge_and_iam_rechecks(postgres):
             {"title": "销售额卡片", "type": "kpi", "metric": "sales_total", "height": 240},
         ]}],
     }}, ensure_ascii=False)
-    row = db.fetchone("INSERT INTO report_template.report_template(name,markdown,created_by,template_type,dataset_id) "
+    row = db.fetchone(f"INSERT INTO {db.SCHEMA}.report_template(name,markdown,created_by,template_type,dataset_id) "
                       "VALUES (%s,%s,%s,'structured',%s) RETURNING id", ("历史", legacy_schema, owner.emp_no, dataset))
-    db.execute("INSERT INTO report_template.report_template_version(template_id,version,markdown) VALUES (%s,1,%s)",
+    db.execute(f"INSERT INTO {db.SCHEMA}.report_template_version(template_id,version,markdown) VALUES (%s,1,%s)",
                (row["id"], legacy_schema))
     legacy_template = mcp.get_report_template(row["id"], None, version=1)
     assert legacy_template["markdown"].startswith("# 历史模板")
@@ -402,7 +381,7 @@ def test_postgres_templates_versions_download_merge_and_iam_rechecks(postgres):
     assert all(text in guide for text in ('"month": "period"', "默认值** ` null `", '"region": "region"',
                                           "{{sales_total}}", "销售额卡片", "` 240 `"))
     assert db.fetchone(
-        "SELECT markdown FROM report_template.report_template_version WHERE template_id=%s AND version=1",
+        f"SELECT markdown FROM {db.SCHEMA}.report_template_version WHERE template_id=%s AND version=1",
         (row["id"],),
     )["markdown"] == legacy_schema
     # HTTP 查看页与 MCP 读取统一从授权模板版本得到同一份完整指南。
@@ -430,10 +409,10 @@ def test_postgres_templates_versions_download_merge_and_iam_rechecks(postgres):
     assert client.delete(f'/api/templates/{unbound_tpl["template_id"]}', headers=headers).status_code == 200
     with db.conn() as conn, conn.transaction():
         other_src = repo.get_dataset(dataset)["datasource_id"]
-        other_ds = conn.execute("INSERT INTO dataset.dataset(business_scenario,datasource_id) VALUES (%s,%s) RETURNING id",
+        other_ds = conn.execute(f"INSERT INTO {db.SCHEMA}.dataset(business_scenario,datasource_id) VALUES (%s,%s) RETURNING id",
                                 (f"other-{uuid4().hex[:6]}", other_src)).fetchone()["id"]
-        conn.execute("INSERT INTO dataset.dataset_table(dataset_id,table_name) VALUES (%s,'facts')", (other_ds,))
-        conn.execute("INSERT INTO permission.table_grant(subject_type,subject,dataset_id,table_name) "
+        conn.execute(f"INSERT INTO {db.SCHEMA}.dataset_table(dataset_id,table_name) VALUES (%s,'facts')", (other_ds,))
+        conn.execute(f"INSERT INTO {db.SCHEMA}.table_grant(subject_type,subject,dataset_id,table_name) "
                      "VALUES ('employee',%s,%s,'facts')", (owner.emp_no, other_ds))
     other_tpl = mcp.save_report_template("其他场景模板", markdown, None, other_ds)
     assert not mcp.create_html_draft("跨场景模板", None, dataset,
@@ -467,7 +446,7 @@ def test_postgres_templates_versions_download_merge_and_iam_rechecks(postgres):
     assert r1["meta"]["source"] == "assembled_html"
     assert r1["template_name"] == "经营模板" and r1["template_latest_version"] == 2
     assert "data-srg-style" in r1["html"]
-    assert db.fetchone("SELECT length(html) AS size FROM report.report_version WHERE report_id=%s", (rid,))["size"] < len(r1["html"]) / 2
+    assert db.fetchone(f"SELECT length(html) AS size FROM {db.SCHEMA}.report_version WHERE report_id=%s", (rid,))["size"] < len(r1["html"]) / 2
     # 仍有关联报告的模板不能删除。
     assert client.delete(f"/api/templates/{tpl_id}", headers=headers).status_code == 400
 
@@ -571,12 +550,12 @@ def test_postgres_templates_versions_download_merge_and_iam_rechecks(postgres):
         orphan_draft_json = repo.sync_draft_json_template(r1["markdown"], None, None)
         orphan_stored_html = repo._store_report_html(conn, r1["html"])
         orphan = conn.execute(
-            "INSERT INTO report.report(name, template_id, template_version, html, meta, created_by) "
+            f"INSERT INTO {db.SCHEMA}.report(name, template_id, template_version, html, meta, created_by) "
             "VALUES (%s, NULL, NULL, '', %s, %s) RETURNING id",
             ("历史无模板报告", db.jsonb(r1["meta"]), owner.emp_no),
         ).fetchone()
         conn.execute(
-            "INSERT INTO report.report_version(report_id, version, base_version, name, html, meta, "
+            f"INSERT INTO {db.SCHEMA}.report_version(report_id, version, base_version, name, html, meta, "
             "template_id, template_version, markdown, dataset_id, source_owner, created_by) "
             "VALUES (%s, 1, NULL, %s, %s, %s, NULL, NULL, %s, %s, %s, %s)",
             (orphan["id"], "历史无模板报告", orphan_stored_html, db.jsonb(r1["meta"]),
@@ -618,7 +597,7 @@ def test_postgres_templates_versions_download_merge_and_iam_rechecks(postgres):
     login[0] = editor
     assert client.get(f"/reports/{rid}/download?version=2", headers=headers).status_code == 200
     assert client.get("/api/report-drafts", headers=headers).json()[0]["draft_id"] == edit["draft_id"]
-    db.execute("DELETE FROM permission.table_grant WHERE subject=%s AND dataset_id=%s", (editor.emp_no, dataset))
+    db.execute(f"DELETE FROM {db.SCHEMA}.table_grant WHERE subject=%s AND dataset_id=%s", (editor.emp_no, dataset))
     assert client.get(f"/reports/{rid}/download?version=2", headers=headers).status_code == 403
     assert mcp.get_preview_file(preview["preview_id"], None)["error_type"] == "permission_denied"
     login[0] = owner

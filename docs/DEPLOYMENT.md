@@ -23,8 +23,7 @@
                            └───────┬──────────┘                 AI 网关（Embedding）· 海尔 IAM（单点登录、核实工号）
                                    ▼
                     ┌───────────────────────────────┐
-                    │ 全局 PostgreSQL（pgvector）     │  元数据：datasource / dataset / style_rule /
-                    │ host.containers.internal:5432  │  report_template / report / permission / sys
+                    │ 外部 PostgreSQL 17 + pgvector  │  配置、权限、加密会话、报告和向量检索
                     └───────────────────────────────┘
 ```
 
@@ -34,14 +33,18 @@
 | `api` | `smartreportgen:latest`（本仓库构建） | 8000 | Compose 内网 | 管理台、管理 API（`/docs`）、报告浏览 `/reports/{id}`、健康检查 `/healthz` |
 | `mcp` | 同上，启动命令不同 | 8001 | Compose 内网 | MCP（`/mcp`），健康检查 `/healthz` |
 
-`api` 启动时负责建表、迁移、演示数据初始化与向量重建；`mcp` 依赖 `api` 健康后才启动。
+Compose 只管理 `api`、`mcp` 和 `gateway`。应用通过网络连接外部 PostgreSQL，无需该服务的镜像、数据卷、容器管理权限或专用容器网络。应用共享卷 `report-work` 仅用于报告临时文件。
+
+系统配置库使用已有的 PostgreSQL 17 和 `public.vector`。服务地址、端口、库名、账号、密码与项目 schema 均由项目根目录 `.env` 提供。连接的搜索路径为 `<PG_SCHEMA>,public`。管理员在管理台配置的业务数据源独立于系统配置库。
+
+API 启动时先核对外部实例、账号和向量扩展，再在事务锁内按 [schema.sql](../app/smartreportgen/schema.sql) 创建 `PG_SCHEMA` 指定的项目 schema、表与约束，补齐字段和索引。向量维度不超过 2000 时，应用还会创建 HNSW 索引。建表或结构校验失败将回滚本次结构变更。MCP 在 API 健康后只读检查项目表。加密会话存放在 PostgreSQL，IAM 核验结果保留原有进程内缓存。
 
 ## 2. 环境要求
 
 | 项目 | 要求 |
 |---|---|
 | 系统 | Linux x86_64 / arm64，或 macOS（Docker Desktop / OrbStack） |
-| Docker | Docker Engine ≥ 24，Compose v2（`docker compose`） |
+| Docker | Docker Engine ≥ 24，Compose v2（`docker compose version` 检查）。`--wait` 需 Compose ≥ 2.1，旧版本省略该参数并用 `docker compose ps` 检查健康状态 |
 | 资源 | 最低 2 vCPU / 4 GB 内存 / 10 GB 磁盘。空闲时实测内存约：api 135 MB、mcp 130 MB；报告渲染时按查询数据量增加 |
 | 镜像体积 | 应用镜像包含 Chromium 和中日韩字体，用于服务端离线验收。构建后通过 `docker image ls` 查看当前平台的镜像大小 |
 | 构建期网络 | 访问 Debian 软件源、PyPI 和 Docker Hub，或使用内网镜像。详见[第 7 节：内网 / 离线部署](#7-内网--离线部署) |
@@ -52,19 +55,27 @@
 
 ```bash
 git clone <仓库地址> smartreportgen && cd smartreportgen
-cp .env.example .env
+docker info               # 确认 Docker 守护进程已启动（macOS 先打开 Docker Desktop）
+docker image ls
+docker compose version
+cp -n .env.example .env
 ```
 
-编辑 `.env`，至少设置：
+按本机镜像设置 `.env`。例如，已有兼容的 `nginx:1.27-alpine` 时可将 `NGINX_IMAGE` 设为该值。应用镜像由 `app/Dockerfile` 本地构建，Compose 中 API 和 MCP 共用此镜像。
 
-```bash
-# 生成 SECRET_KEY
-openssl rand -base64 32
-```
+启动前确认已获授权的外部数据库能从容器访问，且 `public.vector` 已启用。API 使用配置的账号创建项目 schema、表和索引，后续升级也会用该账号修改项目对象。请确认账号有相应权限。项目无需管理 PostgreSQL 服务。
+
+复制 `.env.example` 后在项目 `.env` 填入实际值并保持文件权限为 600。数据库在宿主机发布端口时，容器可使用 `host.docker.internal`（compose 已为 api、mcp 配置 `extra_hosts: host-gateway`，Linux Docker Engine 同样可用）。远程服务直接填写数据库的网络地址。不要将凭证提交到 Git 或打印完整的 Compose 配置。使用 `openssl rand -hex 32` 生成项目的 `SECRET_KEY`。
 
 ```ini
+POSTGRES_HOST=<容器可访问的数据库地址>
+POSTGRES_PORT=5432
+POSTGRES_DB=<已有数据库名>
+POSTGRES_USER=<数据库账号>
+POSTGRES_PASSWORD=<数据库密码>
+PG_SCHEMA=smartreportgen
 SECRET_KEY=<随机串>          # 加密数据源密码与暂存的 IAM 票据
-SEED_DEMO=false              # 生产环境不要演示数据（体验时可设 true）
+SEED_DEMO=false              # 禁用演示数据初始化
 PUBLIC_BASE_URL=https://report.example.com
 
 # 单点登录：海尔 IAM
@@ -73,7 +84,7 @@ HAIER_IAM_CLIENT_ID=<IAM 应用 Client ID>
 HAIER_IAM_CLIENT_SECRET=<IAM 应用 Client Secret>
 IAM_BOOTSTRAP_ADMINS=<首批管理员工号，逗号分隔>
 
-# 向量模型（OpenAI 兼容接口），以 AI 网关的 Qwen3-Embedding-4B 为例
+# 可选的向量模型。默认 hash 可离线运行，以下为接入 AI 网关的示例
 AI_BASE_URL=https://<网关地址>/v1/
 AI_API_KEY=<网关 API Key>
 EMBEDDING_PROVIDER=openai
@@ -85,12 +96,16 @@ EMBEDDING_QUERY_INSTRUCTION="Instruct: 根据用户的数据分析需求，检�
 
 ```bash
 chmod 600 .env
-docker compose up -d --build
+docker compose build api
+docker compose up -d --no-build --wait api mcp gateway
 docker compose ps          # 确认 gateway、api、mcp 均为 healthy
-docker compose logs -f api # 首次启动可看到建表、迁移与向量化日志
+curl -fsS http://127.0.0.1:18600/healthz   # 默认本机入口
+docker compose logs -f api # 确认外部配置库检查通过
 ```
 
-访问 `PUBLIC_BASE_URL` 并使用海尔 IAM 登录。`IAM_BOOTSTRAP_ADMINS` 配置首批管理员工号。HTTP 调用方式见 [HTTP 接入说明](HTTP_API.md)，部署后也可打开 `/api-guide`。
+项目不挂载数据库卷、不恢复备份，也不自动导入历史数据。外部库的生命周期独立于应用部署。
+
+未配置 IAM 时，首页和健康检查可用，无法登录或调用受保护的接口。配置完成后访问 `PUBLIC_BASE_URL` 并使用海尔 IAM 登录。`IAM_BOOTSTRAP_ADMINS` 配置首批管理员工号。HTTP 调用方式见 [HTTP 接入说明](HTTP_API.md)，部署后也可打开 `/api-guide`。
 
 `SECRET_KEY` 用于加密数据源密钥和暂存的 IAM 票据。轮换时需重新填写已保存的数据源密钥，管理台用户需要重新登录。
 
@@ -100,7 +115,12 @@ docker compose logs -f api # 首次启动可看到建表、迁移与向量化日
 
 | 变量 | 默认 | 说明 |
 |---|---|---|
-| `PG_USER` / `PG_PASSWORD` / `PG_DB` | aidata_fi / （全局密码） / smartreportgen | 元数据库账号：全局 PostgreSQL（宿主机 127.0.0.1:5432，容器内经 host.containers.internal 访问），不再随本 compose 启动 postgres 容器 |
+| `POSTGRES_HOST` / `POSTGRES_PORT` | 无 / 5432 | 外部 PostgreSQL 服务地址和端口 |
+| `POSTGRES_DB` / `POSTGRES_USER` / `POSTGRES_PASSWORD` | 无 | 已有数据库的库名、账号与密码。分开配置时密码不需要 URL 编码，包含 `$` 或 `#` 时可用单引号包住密码 |
+| `DATABASE_URL` | 空 | 可选的完整 PostgreSQL 连接串，非空时优先。使用 URL 时对密码中的特殊字符做百分号编码 |
+| `PG_SCHEMA` | smartreportgen | API 与 MCP 共用的项目 schema。仅允许小写字母、数字和下划线，不能以数字开头，最长 63 个字符。禁止 `public`、`information_schema` 和 `pg_` 前缀 |
+| `NGINX_IMAGE` | nginx:stable-alpine | 可指定已有的兼容 Nginx 镜像 |
+| `APP_IMAGE` | smartreportgen:latest | API 和 MCP 共用的本地镜像名 |
 | `SECRET_KEY` | 空（自动生成） | 数据源密码/令牌的 Fernet 加密密钥来源 |
 | `APP_NAME` | SmartReportGen | 页面与报告页脚显示名 |
 | `API_BIND` / `API_HOST_PORT` | 127.0.0.1 / 18600 | 管理台、IAM 登录和 MCP 共用的宿主机监听地址与端口 |
@@ -119,7 +139,7 @@ docker compose logs -f api # 首次启动可看到建表、迁移与向量化日
 | `IAM_BOOTSTRAP_ADMINS` | 空 | 首批管理员工号：首次经 IAM 登录管理台时成为管理员（若此前已因 IAM Bearer 接入注册为普通用户，首次登录时提升一次；之后被管理员降级不会再自动提升） |
 | `IAM_AUTO_REGISTER` | true | 员工首次使用 IAM Bearer 调用 HTTP / MCP或首次登录管理台时自动注册为**普通用户**（无数据权限，待授权） |
 | `DEFAULT_USER_ROLE` | user | 自动注册员工的默认角色；对该角色授权即可给全体员工基础数据权限 |
-| `IAM_TOKEN_CACHE_SECONDS` | 300 | IAM 票核实结果缓存秒数。设为 0 时逐次核验成功票；失败结果最多缓存 30 秒 |
+| `IAM_TOKEN_CACHE_SECONDS` | 300 | 进程内核验缓存秒数。设为 0 时逐次核验成功票，失败结果缓存 30 秒 |
 | `SESSION_HOURS` | 12 | 管理台会话时长（HttpOnly Cookie） |
 
 ### 4.3 向量检索
@@ -146,10 +166,9 @@ docker compose logs -f api # 首次启动可看到建表、迁移与向量化日
 | `SRG_BROWSER_WORKERS` | 4 | 每个 API 或 MCP 进程的 Chromium 校验并发数，限制在 1–8 |
 | `QUERY_TIMEOUT_SECONDS` | 60 | 数据源查询超时 |
 | `SCHEMA_CACHE_SECONDS` | 300 | 数据库字段元数据缓存秒数，0 禁用；不缓存业务查询或权限 |
-| `SEED_DEMO` | true | 首次启动是否写入演示数据源、数据集、员工与授权 |
-| `DEMO_READER_PASSWORD` | demo_reader_pwd | 演示只读账号密码 |
+| `SEED_DEMO` | false | 共用环境关闭演示初始化，保留已有数据 |
 
-修改 `.env` 后执行 `docker compose up -d` 使其生效（会重建对应容器）。
+修改 `.env` 后执行 `docker compose up -d --no-build --wait api mcp gateway` 使其生效。修改 `PG_SCHEMA` 会切换到相应的项目空间，API 会按需初始化其中的表和索引。原 schema 中的数据保留，系统不会自动复制或移动数据。
 
 快照查询把 JSON 写入 `/srv/report-work` 对应的私有 Compose 卷 `report-work`（同时保存临时样式文件 `.css`、预览文件 `.html` 及预览源元信息 `.meta.json`）。MCP 和管理 API 都使用共享卷生成并读取验收预览。工作文件按工号隔离，24 小时后失效，后续写入时清理。每个 JSON 快照上限为 32 MiB。独立部署时可用 `REPORT_WORK_DIR` 指定共享目录。报告保存时将展示所需数据和内置资产内联到对应版本。
 
@@ -157,11 +176,11 @@ docker compose logs -f api # 首次启动可看到建表、迁移与向量化日
 
 报告生成优先调用 `describe_tables(dataset_id, include_profile=true)`：每页最多 20 张授权表，服务内部对单页多表使用有界并发（最多 4 并发）一次返回各表字段、样本和轻量画像，默认每表最多读取 100 行，不执行 `COUNT` 或全范围 `MIN/MAX`。`describe_table` 默认也使用 `mode="light"`；需要总行数与数值/日期字段最值时显式传 `mode="full"`，恢复最多 2,000 行画像及全范围统计。两种模式都必须另行用直接事实核实业务覆盖、唯一性和结论；`row_count_status="not_requested"` 表示未查询，不是零行。
 
-`sample_rows` 控制响应展示行数，`profile_rows` 控制画像采样行数（0–2,000）；默认轻量模式下 `sample_rows=0` 且省略 `profile_rows` 时不执行样本查询。`run_query(snapshot=true, sample_rows=...)` 最多可返回 200 行样本（样本预览字节预算按需扩展至 64 KiB），≤200 行的正式事实查询可一次同时取得完整核数证据与 `snapshot_id`。数据库的 `LIMIT` 约束读取结果；HTTP API 连接器在缓存有效期内复用已物化的内存 DuckDB 表。初次读取按数据源分页合同取数，样本上限仅约束返回给调用方的行数。管理台的 HTTP 探查接口继续使用完整模式，保留既有调用行为。
+`sample_rows` 控制响应展示行数，`profile_rows` 控制画像采样行数（0–2,000）；默认轻量模式下 `sample_rows=0` 且省略 `profile_rows` 时不执行样本查询。`run_query(snapshot=true, sample_rows=...)` 最多可返回 200 行样本（样本预览字节预算按需扩展至 64 KiB），≤200 行的正式事实查询可一次同时取得完整核数证据与 `snapshot_id`。数据库的 `LIMIT` 约束读取结果，样本上限仅约束返回给调用方的行数。管理台的 HTTP 探查接口继续使用完整模式，保留既有调用行为。
 
 报告可用 `verify_html_draft` 预览，也可直接传 `draft_id` 给 `save_report` 或 `revise_report`，按需完成验收并入库。服务端 Chromium 与 Playwright 由镜像安装。独立部署可用 `SRG_CHROMIUM_PATH` 指定浏览器路径。验收过程需要可运行的无头浏览器，报告查看及筛选无需服务端浏览器。使用 `verification` 和 `timing` 分别查看验收结果与阶段耗时。
 
-字段缓存随数据源连接器隔离，数据源修改后自动更换连接器；每次工具调用仍先校验当前权限。数据库字段发生变化时用 `refresh_schema=true` 刷新探查结果，或将 `SCHEMA_CACHE_SECONDS` 设为 0；API 字段来自记录推断，不叠加字段缓存。
+字段缓存随数据源连接器隔离，数据源修改后自动更换连接器；每次工具调用仍先校验当前权限。数据库字段发生变化时用 `refresh_schema=true` 刷新探查结果，或将 `SCHEMA_CACHE_SECONDS` 设为 0。
 
 MCP 同步工具在线程池中执行，慢查询不会占用整个事件循环。成功和失败的字典响应均附带 `timing`：
 
@@ -192,7 +211,7 @@ docker compose logs --since=1h --timestamps mcp | rg '"event": "tool_timing"'
 ### 5.2 接入海尔 IAM 的步骤
 
 1. 在 IAM 为 SmartReportGen 申请应用（或经同意复用已有应用），登记回调地址：`{PUBLIC_BASE_URL}/auth/iam/callback`（如 `https://report.example.com/auth/iam/callback`）。
-2. 在 `.env` 填 `HAIER_IAM_CLIENT_ID`、`HAIER_IAM_CLIENT_SECRET`、`IAM_BOOTSTRAP_ADMINS`，然后 `docker compose up -d`。
+2. 在 `.env` 填 `HAIER_IAM_CLIENT_ID`、`HAIER_IAM_CLIENT_SECRET`、`IAM_BOOTSTRAP_ADMINS`，然后执行 `docker compose up -d --no-build --wait api mcp gateway`。若后端容器地址变化，再执行 `docker compose restart gateway` 以重新解析地址。
 3. 首批管理员用 IAM 登录 → 「员工与授权」中为员工或角色授权。员工首次使用 IAM Bearer 接入或首次登录时会自动注册为普通用户（角色 `user`，无权限）；若希望全员都能看某些数据，对角色 `user` 授权即可。
 4. 员工从海尔 IAM 取得 access token。按[第 10 节：接入 Agent](#10-接入-agent)配置 MCP 客户端发送 Bearer 请求头。
 
@@ -219,17 +238,14 @@ IAM 接口约定（与海尔 IAM 实际行为一致）：
 
 ## 6. 生产加固清单
 
-1. **密钥**：`SECRET_KEY`、`HAIER_IAM_CLIENT_SECRET` 使用强随机值或正式凭证；`.env` 权限 600，不进版本库（`.dockerignore` 已排除）。
+1. **密钥**：`SECRET_KEY`、`HAIER_IAM_CLIENT_SECRET` 使用强随机值或正式凭证；`.env` 权限 600，不进版本库（`.containerignore` 已排除，`.dockerignore` 软链接让 Compose 提供程序读取同一份规则）。
 2. **单点登录**：IAM 三项配齐，确认能通过浏览器登录并核实 IAM 票。
 3. **访问权限**：在管理台停用员工可终止其平台访问。IAM 令牌有效期和吊销由海尔 IAM 管理。
 4. **HTTPS**：`PUBLIC_BASE_URL` 使用 https，会话 Cookie 会自动带 Secure 标记。
-5. **网络**：服务端口保持绑定 127.0.0.1，由反向代理提供 HTTPS 对外；PG 端口映射可删除。
+5. **网络**：服务端口保持绑定 127.0.0.1，由反向代理提供 HTTPS 对外。
 6. **数据源账号只读**：系统自带只读 SQL 校验、表级权限、查询超时与行数上限，但这些是第二道防线。数据源账号本身必须只有 SELECT 权限。
-7. **不加载演示数据**：`SEED_DEMO=false`。若已加载，可在管理台删除演示数据集、数据源、员工，然后清理演示库对象（不可恢复，先备份）：
-   ```bash
-   docker run --rm -i postgres:16-alpine psql -h 127.0.0.1 -p 5432 -U aidata_fi -d smartreportgen -c "DROP SCHEMA demo_retail, demo_supply CASCADE; DROP ROLE demo_reader;"
-   ```
-8. **备份**：按[第 9.2 节：备份与恢复](#92-备份与恢复)配置每日 `pg_dump`。
+7. **外部库权限**。首次自动建立项目 schema 需要数据库的 CREATE 权限。应用在自己的 schema 中管理表、序列、约束与索引。数据库实例、数据库、账号、扩展和数据卷的管理由外部负责。
+8. **备份**。范围见[第 9.2 节](#92-备份与恢复)。
 
 ### 反向代理（Nginx 示例）
 
@@ -276,7 +292,7 @@ scripts/local-cache.sh up
 # 3. 纯离线模式（彻底断网时校验并构建；若缺少依赖或镜像直接报错提示）
 scripts/local-cache.sh up --offline
 
-# 4. 查看缓存状态 / 清理 Docker 后从本地归档恢复镜像
+# 4. 查看缓存状态 / 清理 Docker 镜像后从本地归档恢复镜像
 scripts/local-cache.sh status
 scripts/local-cache.sh load
 ```
@@ -298,19 +314,21 @@ scripts/local-cache.sh load
   ```
 - **离线迁移镜像**：在能联网的机器上构建并导出，到目标机导入：
   ```bash
-  docker compose build
-  docker compose pull gateway
-  docker save smartreportgen:latest nginx:stable-alpine | gzip > smartreportgen-images.tar.gz
-  # 目标机：
+  docker image ls
+  docker compose build api
+  # 只补齐本机缺失的服务镜像，按当前 .env 中的实际镜像名导出
+  docker compose pull --policy missing gateway
+  docker compose config --images | sort -u | xargs docker save | gzip > smartreportgen-images.tar.gz
+  # 目标机使用相同的镜像名，导入镜像后启动
   gunzip -c smartreportgen-images.tar.gz | docker load
-  docker compose up -d          # 不带 --build
+  docker compose up -d --no-build --pull never --wait api mcp gateway
   ```
 - **前端资源**：管理台的 Vue 和报告所用的 ECharts 随镜像提供。新报告直接保存内联样式、脚本和数据的单文件 HTML。下载历史报告时，服务会内联旧版引用的内置 ECharts。
 - **数据源在宿主机上**：容器内用 `host.docker.internal` 访问宿主机服务（compose 已配置 `extra_hosts`）。
 
 ## 8. 初始化（管理台）
 
-按以下顺序配置（`SEED_DEMO=true` 时已有演示数据可参考）：
+在管理台按以下顺序核对已有授权配置。
 
 1. **数据源**：管理员在「数据源」配置并测试连接，通过「开放给员工构建业务场景」设置 `config.scenario_tables`，按表填写员工工号或角色及可选的固定行范围。已有数据源可在原配置补充开放范围。支持 PostgreSQL、MySQL、StarRocks、Oracle 和 HTTP API。[数据源开放配置](HTTP_API.md#数据源开放配置)
 2. **业务场景**：新建报告先复用适用的已有场景。找不到时，普通用户在「业务场景 → 新建业务场景」选择可引用的数据源和表，填写业务描述与分析思路。个人场景可加筛选，数据源的固定行范围同时生效。MCP 返回 `scenario_management_url` 作为该分支入口。[smart-report 主流程](../skills/smart-report/SKILL.md)
@@ -331,13 +349,14 @@ scripts/local-cache.sh load
 
 ```bash
 git pull
-docker compose build
-docker compose up -d
+docker image ls
+docker compose build api
+docker compose up -d --no-build --wait api mcp gateway
 ```
 
-若启用了[第 7.1 节本地构建缓存](#71-本地构建缓存首次联网后续优先复用本地)，可直接运行 `scripts/local-cache.sh up` 替代上述两步，复用本地镜像与 wheel。
+若启用了[第 7.1 节本地构建缓存](#71-本地构建缓存首次联网后续优先复用本地)，可直接运行 `scripts/local-cache.sh up` 替代构建和启动命令，复用本地镜像与 wheel。
 
-表结构与数据迁移在 `api` 启动时自动、幂等执行（迁移标记记录在 `sys.setting`）。已保存的报告是 HTML 快照。需要变更时，读取所选版本，修改并验证单文件后保存新版本。
+API 根据项目迁移标记升级既有结构和报告版本，并按向量模型签名更新项目向量。更换模型时确认配置维度与现有向量列匹配。历史报告保持 HTML 快照，需要修订时另存新版本。
 
 从双端口部署升级时，删除 `.env` 中的 `MCP_BIND` 和 `MCP_HOST_PORT`。如果 `MCP_PUBLIC_URL` 指向旧端口 `18601`，清空该变量，客户端改用 `http://localhost:18600/mcp`。已有 HTTPS 反向代理应将 `/mcp` 转发到同一个网关入口。
 
@@ -345,35 +364,31 @@ docker compose up -d
 
 从平台自签令牌迁移时，客户端改用海尔 IAM 原票，浏览器重新登录。报告链接由创建人、管理员或获分享的员工通过 IAM 访问。跨设备分享时，将 `PUBLIC_BASE_URL` 设为员工可访问的地址，并配置对应的 IAM 回调。历史令牌记录保留在原库中，升级后不能用于认证。
 
-首次启用报告版本历史时，服务会迁移仍存在的 HTML 快照。只有创建人、名称、来源模板及分享权限一致，且由连续模板版本生成的记录会自动合并，原历史链接仍可访问对应快照。此前被旧版编辑器覆盖的快照只能从备份恢复。报告库「版本」可查看历史及切换当前编辑基准，用户之间的选择相互独立。
+报告库「版本」可查看历史及切换当前编辑基准，用户之间的选择相互独立。版本升级仅处理项目数据，旧链接仍可访问对应快照。
 
 ### 9.2 备份与恢复
 
-```bash
-# 备份（建议每日定时）
-mkdir -p backup
-docker run --rm -i postgres:16-alpine pg_dump -d "postgresql://aidata_fi:<密码>@127.0.0.1:5432/smartreportgen" -Fc > backup/smartreportgen-$(date +%F).dump
-
-# 恢复到空库（会覆盖同名对象）
-docker run --rm -i postgres:16-alpine pg_restore --clean --if-exists -d "postgresql://aidata_fi:<密码>@127.0.0.1:5432/smartreportgen" < backup/smartreportgen-2026-11-12.dump
-docker compose restart api mcp
-```
-
-备份包含全部元数据（数据源密文、数据集、模板、报告、权限）。数据源密码用 `SECRET_KEY` 加密，恢复时请使用相同的 `.env`。
+数据库的备份与恢复由外部维护方负责。应用的启动与升级脚本均不执行备份、恢复或跨库复制。妥善保管项目 `SECRET_KEY`。
 
 ### 9.3 日志与健康检查
 
 ```bash
 docker compose ps
-docker compose logs -f gateway api mcp
+docker compose logs --tail 60 gateway api mcp
 curl -s http://127.0.0.1:18600/healthz
+```
+
+可在运行中的 API 容器内验证建表与建索引的幂等性、MCP 只读检查、向量维度校验和加密会话撤销。测试写入随事务回滚。
+
+```bash
+docker compose exec -T -e SRG_TEST_SHARED=1 -e SRG_ENV=test api python - < tests/test_shared_services.py
 ```
 
 ### 9.4 常见变更
 
 | 变更 | 操作 | 影响 |
 |---|---|---|
-| 更换向量模型或维度 | 改 `.env` 中 `EMBEDDING_*` → `docker compose up -d` | 启动时自动调整向量列并重建全部向量（日志有“重建向量”） |
+| 更换向量模型或维度 | 改 `.env` 中的 `EMBEDDING_*` 后执行 `docker compose up -d --no-build --wait api mcp gateway` | 维度匹配时按模型签名更新向量。维度不匹配时停止并回滚结构变更，不清空已有向量 |
 | 只改查询指令前缀 | 同上 | 无需重建，立即生效 |
 | 轮换 `SECRET_KEY` | 改 `.env` → 重启 → 在管理台重新填写每个数据源的密码 | 旧密文不可解密 |
 | 停用员工 | 管理台 → 员工与授权 → 员工 → 编辑 | 下一次平台访问即生效 |
@@ -451,7 +466,7 @@ curl -s -X POST https://report.example.com/mcp \
 |---|---|
 | 构建时 pip 报 SSL / 超时 | 网络不稳或无法访问 PyPI：重试，或按[第 7 节：内网 / 离线部署](#7-内网--离线部署)使用 `PIP_INDEX_URL` 镜像 |
 | `api` 一直 unhealthy | `docker compose logs api`：数据库未就绪、`.env` 配置错误、端口占用 |
-| 端口被占用 | 应用入口修改 `API_HOST_PORT`，并同步调整对外地址与 IAM 回调。数据库运维端口使用 `PG_HOST_PORT` |
+| 端口被占用 | 应用入口修改 `API_HOST_PORT`，并同步调整对外地址与 IAM 回调。共用服务端口保持不变 |
 | agent 调 MCP 返回 401 | 确认客户端发送 `Authorization: Bearer <海尔 IAM access token>`。令牌失效时从 IAM 取得新令牌并更新客户端配置。响应体中有具体原因 |
 | 点击 IAM 登录后 IAM 报回调地址不匹配 | IAM 应用登记的回调必须与 `{PUBLIC_BASE_URL}/auth/iam/callback`（或 `IAM_REDIRECT_URI`）完全一致，包括协议、域名、端口 |
 | 登录失败并提示“浏览器未带回登录凭据” | 在同一浏览器用 IAM 回调地址对应的主机重新打开管理台并发起登录。管理台会先跳到回调主机再设置登录 Cookie，请确认该主机可访问且浏览器允许它设置 Cookie |

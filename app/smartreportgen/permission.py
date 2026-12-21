@@ -1,6 +1,6 @@
 """数据权限：根据令牌中的员工工号查询权限表，计算可访问的业务场景与数据表，并校验 SQL 引用的表。
 
-授权模型（permission schema）：
+授权模型（smartreportgen 内的权限表）：
 - employee：工号、角色、是否管理员、是否启用
 - table_grant：对“员工”或“角色”授予某数据集（业务场景）的某张表；table_name='*' 表示该数据集全部表
 SQL 表引用由 scenario_filters.query_in_scenario 按当前场景校验。本模块提供权限范围和共享校验规则。
@@ -72,12 +72,12 @@ def access_for(p: Principal, *, connection=None) -> Access:
         return acc
     # 分享授予接收人场景内的表权限。原本的直接或角色授权仍独立计算。
     sql = (
-        """WITH grants AS (
-               SELECT DISTINCT dataset_id, table_name FROM permission.table_grant
+        f"""WITH grants AS (
+               SELECT DISTINCT dataset_id, table_name FROM {db.SCHEMA}.table_grant
                WHERE (subject_type='employee' AND subject=%s) OR (subject_type='role' AND subject=ANY(%s))
            ), shares AS (
                SELECT sh.dataset_id, sh.access_level, count(*) AS share_table_count
-               FROM dataset.dataset_share sh JOIN dataset.dataset_table t ON t.dataset_id=sh.dataset_id
+               FROM {db.SCHEMA}.dataset_share sh JOIN {db.SCHEMA}.dataset_table t ON t.dataset_id=sh.dataset_id
                WHERE sh.emp_no=%s GROUP BY sh.dataset_id, sh.access_level
            ), scoped AS (
                SELECT d.id AS dataset_id, d.owner_emp_no, d.datasource_id, t.table_name,
@@ -90,10 +90,10 @@ def access_for(p: Principal, *, connection=None) -> Access:
                           SELECT 1 FROM grants g WHERE g.dataset_id=d.id
                           AND (g.table_name='*' OR lower(g.table_name)=lower(t.table_name))
                       ) AS granted
-               FROM dataset.dataset d JOIN dataset.dataset_table t ON t.dataset_id=d.id
-               LEFT JOIN datasource.datasource s ON s.id=d.datasource_id
+               FROM {db.SCHEMA}.dataset d JOIN {db.SCHEMA}.dataset_table t ON t.dataset_id=d.id
+               LEFT JOIN {db.SCHEMA}.datasource s ON s.id=d.datasource_id
                LEFT JOIN shares sh ON sh.dataset_id=d.id AND s.enabled
-               LEFT JOIN permission.employee e ON e.emp_no=d.owner_emp_no AND sh.dataset_id IS NOT NULL
+               LEFT JOIN {db.SCHEMA}.employee e ON e.emp_no=d.owner_emp_no AND sh.dataset_id IS NOT NULL
                WHERE d.enabled AND (d.owner_emp_no IS NULL OR s.enabled)
            )
            SELECT * FROM scoped WHERE granted OR access_level IS NOT NULL"""
@@ -133,12 +133,12 @@ def access_for(p: Principal, *, connection=None) -> Access:
 def describe(acc: Access) -> dict:
     """权限概览（管理台“权限查询”使用）。"""
     if acc.all:
-        ds = db.fetchall("SELECT id, business_scenario FROM dataset.dataset ORDER BY id")
+        ds = db.fetchall(f"SELECT id, business_scenario FROM {db.SCHEMA}.dataset ORDER BY id")
         return {"all": True, "datasets": [{"dataset_id": d["id"], "business_scenario": d["business_scenario"],
                                            "tables": ["*"]} for d in ds]}
     out = []
     for ds_id, tabs in sorted(acc.tables.items()):
-        d = db.fetchone("SELECT business_scenario FROM dataset.dataset WHERE id=%s", (ds_id,))
+        d = db.fetchone(f"SELECT business_scenario FROM {db.SCHEMA}.dataset WHERE id=%s", (ds_id,))
         out.append({"dataset_id": ds_id, "business_scenario": d["business_scenario"] if d else "?",
                     "tables": sorted(tabs)})
     return {"all": False, "datasets": out}

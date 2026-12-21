@@ -1,16 +1,16 @@
-"""验证轻量探查的查询成本、字段缓存与并发隔离；只使用内存夹具。"""
+"""验证轻量探查的查询成本、字段缓存与并发隔离；查询测试仅使用共用 PostgreSQL。"""
 import asyncio
 import json
 import threading
 import time
 import unittest
-from unittest.mock import patch
+from unittest.mock import MagicMock, patch
 
 from smartreportgen import mcp_server, repo, search
 from smartreportgen.auth import Principal
 from smartreportgen.config import settings
 from smartreportgen.connectors import get_connector
-from smartreportgen.connectors.api import APIConnector
+from tests.shared_postgres import query_fixture
 from smartreportgen.connectors.base import Connector
 from smartreportgen.permission import Access
 from smartreportgen.telemetry import measure, observe_tool
@@ -31,16 +31,16 @@ class MetadataConnector(Connector):
 
 class WorkflowPerformanceTest(unittest.TestCase):
     def setUp(self):
-        self.source = {"type": "api", "name": "内存测试源"}
-        self.connector = APIConnector(self.source, "")
-        records = {"Facts": [{"id": i, "region": "华东", "value": i} for i in range(250)] + [
-            {"id": 999, "region": "华北", "value": 9999},
-        ]}
-        self.connector.fetch = records.__getitem__
-        self.dataset = {"tables": [{"table_name": "Facts", "table_description": "测试事实", "row_filters": [
+        """在可回滚的共用 PostgreSQL 事务里准备当前测试查询的视图与授权。"""
+        self.connector = self.enterContext(query_fixture({
+            "smartreportgen_test_facts": "SELECT i AS id, '华东'::text AS region, i AS value "
+                                         "FROM generate_series(0,249) i UNION ALL SELECT 999, '华北', 9999",
+        }))
+        self.source = self.connector.ds
+        self.dataset = {"tables": [{"table_name": "smartreportgen_test_facts", "table_description": "测试事实", "row_filters": [
             {"column": "region", "values": ["华东"]},
         ]}]}
-        self.access = Access(Principal("probe-reader"), tables={1: {"facts"}})
+        self.access = Access(Principal("probe-reader"), tables={1: {"smartreportgen_test_facts"}})
         self.enterContext(patch.object(mcp_server, "_access", return_value=self.access))
         self.enterContext(patch.object(mcp_server.repo, "get_dataset", return_value=self.dataset))
         self.enterContext(patch.object(mcp_server.services, "datasource_for_dataset", return_value=self.source))
@@ -63,7 +63,7 @@ class WorkflowPerformanceTest(unittest.TestCase):
         # 业务分析思路和指标别名都应进入离线检索，零相似度哈希结果不会冒充命中。
         ds = {"id": 1, "business_scenario": "经营看板", "business_description": "", "tags": [], "tables": [],
               "analysis_approach": "按月查看营业收入", "semantic_metrics": {
-                  "delivery_rate": {"table": "Facts", "description": "准时交付率"}}}
+                  "delivery_rate": {"table": "smartreportgen_test_facts", "description": "准时交付率"}}}
         index = repo._dataset_index(ds, [])
         self.assertIn("营收", index["kw_b"])
         self.assertIn("按时交付率", index["kw_c"])
@@ -82,7 +82,7 @@ class WorkflowPerformanceTest(unittest.TestCase):
 
     def test_light_probe_skips_full_scans_and_limits_sample(self):
         with patch.object(self.connector, "query", wraps=self.connector.query) as query:
-            light = mcp_server.describe_table(1, "Facts", None)
+            light = mcp_server.describe_table(1, "smartreportgen_test_facts", None)
             self.assertEqual(query.call_count, 1)
             self.assertNotIn("COUNT(", query.call_args.args[0].upper())
             self.assertNotIn("MIN(", query.call_args.args[0].upper())
@@ -95,7 +95,7 @@ class WorkflowPerformanceTest(unittest.TestCase):
         self.assertTrue(all("full_max" not in column for column in light["profile"]))
         # 完整模式仍只统计授权的华东范围，不能因优化混入华北极值。
         with patch.object(self.connector, "query", wraps=self.connector.query) as query:
-            full = mcp_server.describe_table(1, "Facts", None, mode="full")
+            full = mcp_server.describe_table(1, "smartreportgen_test_facts", None, mode="full")
             self.assertEqual(query.call_count, 3)
         self.assertEqual(full["row_count"], 250)
         self.assertEqual(full["row_count_status"], "exact")
@@ -104,12 +104,12 @@ class WorkflowPerformanceTest(unittest.TestCase):
 
     def test_zero_sample_does_not_run_hidden_sample_query(self):
         with patch.object(self.connector, "query", wraps=self.connector.query) as query:
-            result = mcp_server.describe_table(1, "Facts", None, sample_rows=0)
+            result = mcp_server.describe_table(1, "smartreportgen_test_facts", None, sample_rows=0)
             query.assert_not_called()
         self.assertEqual(result["profile_sample_size"], 0)
         self.assertEqual(result["sample_rows"], [])
         self.assertTrue(result["columns"])
-        explicit = mcp_server.describe_table(1, "Facts", None, sample_rows=0, profile_rows=7)
+        explicit = mcp_server.describe_table(1, "smartreportgen_test_facts", None, sample_rows=0, profile_rows=7)
         self.assertEqual(explicit["profile_sample_size"], 7)
         self.assertEqual(explicit["sample_rows"], [])
 
@@ -122,7 +122,7 @@ class WorkflowPerformanceTest(unittest.TestCase):
         self.assertIn("describe.sample", result["timing"]["stages"])
         self.access.tables[1].clear()
         with patch.object(self.connector, "cached_columns") as columns, patch.object(self.connector, "query") as query:
-            denied = mcp_server.describe_tables(1, None, ["Facts"], include_profile=True)
+            denied = mcp_server.describe_tables(1, None, ["smartreportgen_test_facts"], include_profile=True)
             self.assertEqual(denied["error_type"], "permission_denied")
             columns.assert_not_called()
             query.assert_not_called()
@@ -324,24 +324,26 @@ class ToolConcurrencyTest(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(res["timing"]["stages"]["describe.sample"]["calls"], 4)
 
     def test_api_connector_reuses_cached_ndjson_across_queries(self):
-        conn = APIConnector({"type": "api", "name": "cache-test", "config": {"base_url": "http://example.invalid",
-                             "cache_seconds": 60, "records_path": "items", "endpoints": {"orders": {"path": "/orders"}}}}, "")
+        """隔离外部请求与 SQL 驱动，只检查两次查询之间是否复用已序列化的数据。"""
+        driver = MagicMock()
+        execute = driver.connect.return_value.execute
+        execute.return_value.fetchone.return_value = ('{"id":"BIGINT","amt":"BIGINT"}',)
+        with patch.dict("sys.modules", {"duckdb": driver}), \
+                patch("httpx.request") as request, patch.object(json, "dumps", wraps=json.dumps) as dumps_mock:
+            from smartreportgen.connectors.api import APIConnector
 
-        class FakeResp:
-            def raise_for_status(self):
-                return None
-
-            def json(self):
-                return {"items": [{"id": 1, "amt": 10}, {"id": 2, "amt": 20}]}
-
-        with patch("smartreportgen.connectors.api.httpx.request", return_value=FakeResp()), \
-                patch("smartreportgen.connectors.api.json.dumps", wraps=json.dumps) as dumps_mock:
-            first = conn.query("SELECT SUM(amt) FROM orders", 10)
+            request.return_value.json.return_value = {"items": [{"id": 1, "amt": 10}, {"id": 2, "amt": 20}]}
+            conn = APIConnector({"type": "api", "name": "cache-test", "config": {
+                "base_url": "http://example.invalid", "cache_seconds": 60, "records_path": "items",
+                "endpoints": {"orders": {"path": "/orders"}}}}, "")
+            conn.query("SELECT SUM(amt) FROM orders", 10)
             self.assertEqual(dumps_mock.call_count, 2)
-            second = conn.query("SELECT COUNT(*) FROM orders", 10)
+            conn.query("SELECT COUNT(*) FROM orders", 10)
             self.assertEqual(dumps_mock.call_count, 2)
-        self.assertEqual(first["rows"], [[30]])
-        self.assertEqual(second["rows"], [[2]])
+            request.assert_called_once()
+            statements = [call.args[0] for call in execute.call_args_list]
+            self.assertEqual(sum(s.startswith("CREATE OR REPLACE TABLE") for s in statements), 1)
+            self.assertEqual(sum(s.startswith("SELECT * FROM (") for s in statements), 2)
 
 
 if __name__ == "__main__":

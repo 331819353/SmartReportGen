@@ -1,7 +1,14 @@
 name: smartreportgen
 
 x-app-env: &app-env
-  DATABASE_URL: postgresql://${PG_USER:?.env 缺 PG_USER}:${PG_PASSWORD:?.env 缺 PG_PASSWORD}@host.containers.internal:5432/${PG_DB:-smartreportgen}
+  # 只注入 .env 中的外部连接参数，API 与 MCP 共用同一套设置。
+  DATABASE_URL: ${DATABASE_URL:-}
+  POSTGRES_HOST: ${POSTGRES_HOST:-}
+  POSTGRES_PORT: ${POSTGRES_PORT:-5432}
+  POSTGRES_DB: ${POSTGRES_DB:-}
+  POSTGRES_USER: ${POSTGRES_USER:-}
+  POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-}
+  PG_SCHEMA: ${PG_SCHEMA-smartreportgen}
   SECRET_KEY: ${SECRET_KEY:-}
   PUBLIC_BASE_URL: ${PUBLIC_BASE_URL:-http://localhost:18600}
   MCP_PUBLIC_URL: ${MCP_PUBLIC_URL:-}
@@ -19,8 +26,7 @@ x-app-env: &app-env
   SCHEMA_CACHE_SECONDS: ${SCHEMA_CACHE_SECONDS:-300}
   # API 与 MCP 进程各自维护浏览器池，部署时可按资源调整并发数。
   SRG_BROWSER_WORKERS: ${SRG_BROWSER_WORKERS:-4}
-  SEED_DEMO: ${SEED_DEMO:-true}
-  DEMO_READER_PASSWORD: ${DEMO_READER_PASSWORD:-demo_reader_pwd}
+  SEED_DEMO: "false"
   APP_NAME: ${APP_NAME:-SmartReportGen}
   HAIER_IAM_HOST: ${HAIER_IAM_HOST:-https://iama.haier.net}
   HAIER_IAM_AUTHORIZE_HOST: ${HAIER_IAM_AUTHORIZE_HOST:-}
@@ -37,6 +43,7 @@ x-app-env: &app-env
 
 services:
   api:
+    # API 与 MCP 共用本地构建的镜像（docker compose build），不向远程仓库请求应用镜像。
     build:
       context: .
       dockerfile: app/Dockerfile
@@ -46,12 +53,14 @@ services:
         RUNTIME_BASE_IMAGE: ${RUNTIME_BASE_IMAGE:-${BASE_IMAGE:-python:3.12-slim}}
         PIP_INDEX_URL: ${PIP_INDEX_URL:-https://pypi.org/simple}
         PIP_OFFLINE: ${PIP_OFFLINE:-0}
-    image: smartreportgen:latest
+    image: ${APP_IMAGE:-smartreportgen:latest}
+    pull_policy: never
     init: true
     restart: unless-stopped
     environment: *app-env
     volumes:
       - report-work:/srv/report-work
+    # 容器经 host.docker.internal 访问宿主机发布的外部 PostgreSQL；Linux Docker Engine 需显式映射。
     extra_hosts: ["host.docker.internal:host-gateway"]
     healthcheck:
       test: ["CMD", "python", "-c", "import urllib.request;urllib.request.urlopen('http://localhost:8000/healthz',timeout=3)"]
@@ -61,7 +70,8 @@ services:
       start_period: 30s
 
   mcp:
-    image: smartreportgen:latest
+    image: ${APP_IMAGE:-smartreportgen:latest}
+    pull_policy: never
     init: true
     restart: unless-stopped
     command: ["python", "-m", "smartreportgen.mcp_server"]
@@ -70,6 +80,7 @@ services:
       MCP_PORT: "8001"
     volumes:
       - report-work:/srv/report-work
+    # 容器经 host.docker.internal 访问宿主机发布的外部 PostgreSQL；Linux Docker Engine 需显式映射。
     extra_hosts: ["host.docker.internal:host-gateway"]
     depends_on:
       api: { condition: service_healthy }
@@ -81,11 +92,12 @@ services:
 
   # 统一发布管理台、IAM 登录和 MCP，两个后端各自在 Compose 网络中监听。
   gateway:
-    image: nginx:stable-alpine
+    image: ${NGINX_IMAGE:-nginx:stable-alpine}
     restart: unless-stopped
+    # 后端更新时重新解析上游容器地址。
     depends_on:
-      api: { condition: service_healthy }
-      mcp: { condition: service_healthy }
+      api: { condition: service_healthy, restart: true }
+      mcp: { condition: service_healthy, restart: true }
     ports:
       - "${API_BIND:-127.0.0.1}:${API_HOST_PORT:-18600}:8080"
     volumes:

@@ -45,12 +45,12 @@ DS_COLS = "id, name, type, config, description, enabled, created_at, updated_at,
 
 
 def list_datasources() -> list[dict]:
-    return db.fetchall(f"SELECT {DS_COLS} FROM datasource.datasource ORDER BY id")
+    return db.fetchall(f"SELECT {DS_COLS} FROM {db.SCHEMA}.datasource ORDER BY id")
 
 
 def get_datasource(ds_id: int, with_secret: bool = False, *, connection=None) -> dict:
     cols = "*" if with_secret else DS_COLS
-    sql = f"SELECT {cols} FROM datasource.datasource WHERE id=%s"
+    sql = f"SELECT {cols} FROM {db.SCHEMA}.datasource WHERE id=%s"
     row = connection.execute(sql, (ds_id,)).fetchone() if connection is not None else db.fetchone(sql, (ds_id,))
     return _one(row, "数据源")
 
@@ -59,7 +59,7 @@ def find_datasource(ref: Any) -> dict:
     """按 id 或名称查找（含密文）。"""
     if isinstance(ref, int) or (isinstance(ref, str) and ref.isdigit()):
         return get_datasource(int(ref), with_secret=True)
-    return _one(db.fetchone("SELECT * FROM datasource.datasource WHERE name=%s", (ref,)), f"数据源 {ref}")
+    return _one(db.fetchone(f"SELECT * FROM {db.SCHEMA}.datasource WHERE name=%s", (ref,)), f"数据源 {ref}")
 
 
 def _validate_ds(data: dict) -> None:
@@ -117,7 +117,7 @@ def _validate_source_scene_tables(data: dict) -> None:
 def create_datasource(data: dict) -> dict:
     _validate_ds(data)
     row = db.fetchone(
-        "INSERT INTO datasource.datasource(name, type, config, secret, description, enabled) "
+        f"INSERT INTO {db.SCHEMA}.datasource(name, type, config, secret, description, enabled) "
         f"VALUES (%s,%s,%s,%s,%s,%s) RETURNING {DS_COLS}",
         (data["name"].strip(), data["type"], db.jsonb(data.get("config") or {}), crypto.encrypt(data.get("secret")),
          data.get("description") or "", data.get("enabled", True)),
@@ -135,7 +135,7 @@ def update_datasource(ds_id: int, data: dict) -> dict:
     elif data.get("clear_secret"):
         secret = None
     row = db.fetchone(
-        "UPDATE datasource.datasource SET name=%s, type=%s, config=%s, secret=%s, description=%s, enabled=%s, "
+        f"UPDATE {db.SCHEMA}.datasource SET name=%s, type=%s, config=%s, secret=%s, description=%s, enabled=%s, "
         f"updated_at=now() WHERE id=%s RETURNING {DS_COLS}",
         (merged["name"].strip(), merged["type"], db.jsonb(merged.get("config") or {}), secret,
          merged.get("description") or "", merged.get("enabled", True), ds_id),
@@ -145,10 +145,10 @@ def update_datasource(ds_id: int, data: dict) -> dict:
 
 
 def delete_datasource(ds_id: int) -> None:
-    used = db.fetchone("SELECT count(*) AS n FROM dataset.dataset WHERE datasource_id=%s", (ds_id,))
+    used = db.fetchone(f"SELECT count(*) AS n FROM {db.SCHEMA}.dataset WHERE datasource_id=%s", (ds_id,))
     if used and used["n"]:
         raise Invalid(f"仍有 {used['n']} 个数据集引用该数据源，无法删除")
-    db.execute("DELETE FROM datasource.datasource WHERE id=%s", (ds_id,))
+    db.execute(f"DELETE FROM {db.SCHEMA}.datasource WHERE id=%s", (ds_id,))
     drop_connector(ds_id)
 
 
@@ -230,14 +230,14 @@ def _embed_or_none(text: str) -> str | None:
 
 
 def reindex_dataset(dataset_id: int) -> None:
-    ds = _one(db.fetchone("SELECT * FROM dataset.dataset WHERE id=%s", (dataset_id,)), "数据集")
-    tables = db.fetchall("SELECT * FROM dataset.dataset_table WHERE dataset_id=%s ORDER BY sort, id", (dataset_id,))
+    ds = _one(db.fetchone(f"SELECT * FROM {db.SCHEMA}.dataset WHERE id=%s", (dataset_id,)), "数据集")
+    tables = db.fetchall(f"SELECT * FROM {db.SCHEMA}.dataset_table WHERE dataset_id=%s ORDER BY sort, id", (dataset_id,))
     metric_words = [w for k in (ds.get("semantic_metrics") or {}) for w in (k, k.replace("_", " "))]
     add_words([ds["business_scenario"], *ds["tags"], *metric_words])
     idx = _dataset_index(ds, tables)
     vec = _embed_or_none(idx["text"])
     db.execute(
-        "UPDATE dataset.dataset SET kw_a=%s, kw_b=%s, kw_c=%s, kw_all=%s, embedding=%s::vector, embedding_sig=%s "
+        f"UPDATE {db.SCHEMA}.dataset SET kw_a=%s, kw_b=%s, kw_c=%s, kw_all=%s, embedding=%s::vector, embedding_sig=%s "
         "WHERE id=%s",
         (idx["kw_a"], idx["kw_b"], idx["kw_c"], idx["kw_all"], vec, _dataset_index_signature() if vec else None,
          dataset_id),
@@ -249,11 +249,11 @@ def reindex_datasets(dataset_ids: list[int]) -> None:
     ids = list(dict.fromkeys(int(i) for i in dataset_ids))
     if not ids:
         return
-    rows = db.fetchall("SELECT * FROM dataset.dataset WHERE id = ANY(%s) ORDER BY id", (ids,))
+    rows = db.fetchall(f"SELECT * FROM {db.SCHEMA}.dataset WHERE id = ANY(%s) ORDER BY id", (ids,))
     if not rows:
         return
     table_rows = db.fetchall(
-        "SELECT * FROM dataset.dataset_table WHERE dataset_id = ANY(%s) ORDER BY dataset_id, sort, id",
+        f"SELECT * FROM {db.SCHEMA}.dataset_table WHERE dataset_id = ANY(%s) ORDER BY dataset_id, sort, id",
         (ids,),
     )
     tables_by_ds: dict[int, list[dict]] = {}
@@ -274,7 +274,7 @@ def reindex_datasets(dataset_ids: list[int]) -> None:
     with db.conn() as c, c.transaction():
         for (ds, idx), vec in zip(indices, vectors):
             c.execute(
-                "UPDATE dataset.dataset SET kw_a=%s, kw_b=%s, kw_c=%s, kw_all=%s, embedding=%s::vector, embedding_sig=%s "
+                f"UPDATE {db.SCHEMA}.dataset SET kw_a=%s, kw_b=%s, kw_c=%s, kw_all=%s, embedding=%s::vector, embedding_sig=%s "
                 "WHERE id=%s",
                 (idx["kw_a"], idx["kw_b"], idx["kw_c"], idx["kw_all"], vec, sig if vec else None, ds["id"]),
             )
@@ -302,8 +302,8 @@ def list_datasets(q: str | None = None) -> list[dict]:
         "SELECT d.id, d.business_scenario, d.business_description, d.analysis_file_name, d.analysis_file_updated_at, "
         "d.datasource_id, d.tags, d.enabled, d.owner_emp_no, "
         "d.created_at, d.updated_at, (d.embedding IS NOT NULL) AS vectorized, s.name AS datasource_name, "
-        "s.type AS datasource_type, (SELECT count(*) FROM dataset.dataset_table t WHERE t.dataset_id=d.id) AS table_count "
-        "FROM dataset.dataset d LEFT JOIN datasource.datasource s ON s.id=d.datasource_id" + where + " ORDER BY d.id",
+        f"s.type AS datasource_type, (SELECT count(*) FROM {db.SCHEMA}.dataset_table t WHERE t.dataset_id=d.id) AS table_count "
+        f"FROM {db.SCHEMA}.dataset d LEFT JOIN {db.SCHEMA}.datasource s ON s.id=d.datasource_id" + where + " ORDER BY d.id",
         params,
     )
     return rows
@@ -314,10 +314,10 @@ def get_dataset(dataset_id: int, *, connection=None) -> dict:
             "d.analysis_file_name, d.analysis_file_markdown, d.analysis_file_updated_at, "
             "d.semantic_metrics, d.datasource_id, d.tags, d.enabled, d.owner_emp_no, "
             "s.config AS source_config, s.enabled AS source_enabled, d.created_at, d.updated_at, (d.embedding IS NOT NULL) AS vectorized, s.name AS datasource_name, "
-            "s.type AS datasource_type FROM dataset.dataset d LEFT JOIN datasource.datasource s "
+            f"s.type AS datasource_type FROM {db.SCHEMA}.dataset d LEFT JOIN {db.SCHEMA}.datasource s "
             "ON s.id=d.datasource_id WHERE d.id=%s")
     table_sql = ("SELECT id, table_name, table_description, sort, row_filters "
-                 "FROM dataset.dataset_table WHERE dataset_id=%s ORDER BY sort, id")
+                 f"FROM {db.SCHEMA}.dataset_table WHERE dataset_id=%s ORDER BY sort, id")
     params = (dataset_id,)
     if connection is None:
         ds = _one(db.fetchone(sql, params), "数据集")
@@ -394,10 +394,10 @@ def _prepare_tables(data: dict, current: dict | None = None, *, connection=None)
 
 
 def _save_tables(c, dataset_id: int, tables: list[dict]) -> None:
-    c.execute("DELETE FROM dataset.dataset_table WHERE dataset_id=%s", (dataset_id,))
+    c.execute(f"DELETE FROM {db.SCHEMA}.dataset_table WHERE dataset_id=%s", (dataset_id,))
     for i, t in enumerate(tables):
         c.execute(
-            "INSERT INTO dataset.dataset_table(dataset_id, table_name, table_description, sort, row_filters) "
+            f"INSERT INTO {db.SCHEMA}.dataset_table(dataset_id, table_name, table_description, sort, row_filters) "
             "VALUES (%s,%s,%s,%s,%s)",
             (dataset_id, t["table_name"], t.get("table_description") or "", i, db.jsonb(t["row_filters"])),
         )
@@ -414,7 +414,7 @@ def create_dataset(data: dict, principal: Principal | None = None) -> dict:
     metrics = validate_metrics(data.get("semantic_metrics", {}), tables)
     with db.conn() as c, c.transaction():
         row = c.execute(
-            "INSERT INTO dataset.dataset(business_scenario, business_description, analysis_approach, datasource_id, tags, enabled, semantic_metrics, owner_emp_no) "
+            f"INSERT INTO {db.SCHEMA}.dataset(business_scenario, business_description, analysis_approach, datasource_id, tags, enabled, semantic_metrics, owner_emp_no) "
             "VALUES (%s,%s,%s,%s,%s,%s,%s,%s) RETURNING id",
             (data["business_scenario"].strip(), data["business_description"].strip(),
              (data.get("analysis_approach") or "").strip(), data["datasource_id"],
@@ -454,7 +454,7 @@ def update_dataset(dataset_id: int, data: dict, principal: Principal | None = No
                       if "tables" in data or cur["datasource_id"] != merged["datasource_id"] else None)
         metrics = validate_metrics(merged["semantic_metrics"], tables if tables is not None else cur["tables"])
         c.execute(
-            "UPDATE dataset.dataset SET business_scenario=%s, business_description=%s, analysis_approach=%s, datasource_id=%s, tags=%s, "
+            f"UPDATE {db.SCHEMA}.dataset SET business_scenario=%s, business_description=%s, analysis_approach=%s, datasource_id=%s, tags=%s, "
             "enabled=%s, semantic_metrics=%s, updated_at=now() WHERE id=%s",
             (merged["business_scenario"].strip(), merged["business_description"].strip(),
              (merged["analysis_approach"] or "").strip(), merged["datasource_id"],
@@ -463,7 +463,7 @@ def update_dataset(dataset_id: int, data: dict, principal: Principal | None = No
         if tables is not None:
             _save_tables(c, dataset_id, tables)
         if cur["business_scenario"] != merged["business_scenario"]:
-            c.execute("UPDATE style_rule.style_rule SET business_scenario=%s WHERE business_scenario=%s",
+            c.execute(f"UPDATE {db.SCHEMA}.style_rule SET business_scenario=%s WHERE business_scenario=%s",
                       (merged["business_scenario"], cur["business_scenario"]))
     reindex_dataset(dataset_id)
     return get_dataset(dataset_id)
@@ -481,7 +481,7 @@ def dataset_access_level(dataset: dict, access: Access) -> str | None:
 
 def _lock_scene_editor(connection, dataset_id: int, principal: Principal | None) -> str:
     # 写入与分享撤销使用同一行锁。撤销先提交时，协作者的写入会按最新权限重新校验。
-    dataset = _one(connection.execute("SELECT id, owner_emp_no FROM dataset.dataset WHERE id=%s FOR UPDATE",
+    dataset = _one(connection.execute(f"SELECT id, owner_emp_no FROM {db.SCHEMA}.dataset WHERE id=%s FOR UPDATE",
                                       (dataset_id,)).fetchone(), "业务场景")
     if principal is None or _manages(principal, dataset["owner_emp_no"]):
         return "manage"
@@ -493,7 +493,7 @@ def _lock_scene_editor(connection, dataset_id: int, principal: Principal | None)
 def delete_dataset(dataset_id: int, principal: Principal | None = None) -> None:
     if principal is not None and not _manages(principal, get_dataset(dataset_id)["owner_emp_no"]):
         raise PermissionDenied("只有场景创建人和管理员可以删除业务场景")
-    db.execute("DELETE FROM dataset.dataset WHERE id=%s", (dataset_id,))
+    db.execute(f"DELETE FROM {db.SCHEMA}.dataset WHERE id=%s", (dataset_id,))
 
 
 def save_dataset_analysis_file(
@@ -504,7 +504,7 @@ def save_dataset_analysis_file(
     with db.conn() as c, c.transaction():
         _lock_scene_editor(c, dataset_id, principal)
         c.execute(
-            "UPDATE dataset.dataset SET analysis_file_name=%s, analysis_file_markdown=%s, "
+            f"UPDATE {db.SCHEMA}.dataset SET analysis_file_name=%s, analysis_file_markdown=%s, "
             "analysis_file_updated_at=now(), updated_at=now() WHERE id=%s",
             (clean_name, markdown, dataset_id),
         )
@@ -516,7 +516,7 @@ def delete_dataset_analysis_file(dataset_id: int, principal: Principal | None = 
     with db.conn() as c, c.transaction():
         _lock_scene_editor(c, dataset_id, principal)
         c.execute(
-            "UPDATE dataset.dataset SET analysis_file_name=NULL, analysis_file_markdown=NULL, "
+            f"UPDATE {db.SCHEMA}.dataset SET analysis_file_name=NULL, analysis_file_markdown=NULL, "
             "analysis_file_updated_at=NULL, updated_at=now() WHERE id=%s",
             (dataset_id,),
         )
@@ -542,7 +542,7 @@ def search_datasets(query: str, top_k: int = 5, dataset_ids: list[int] | None = 
 # ============================ 样式规则 ============================
 # 生效顺序：业务场景规则 ≥ 通用规则 ≥ 内置样式（同一层级内按 priority 升序，后者覆盖前者）
 SR_COLS = ("id, name, scope, business_scenario, content, items, theme, priority, enabled, created_at, updated_at, "
-           "created_by, (SELECT e.name FROM permission.employee e WHERE e.emp_no = created_by) AS creator_name, "
+           f"created_by, (SELECT e.name FROM {db.SCHEMA}.employee e WHERE e.emp_no = created_by) AS creator_name, "
            "(embedding IS NOT NULL) AS vectorized")
 
 
@@ -581,14 +581,14 @@ def _rule_payload(data: dict) -> tuple[list, str, dict]:
 
 
 def reindex_rule(rule_id: int) -> None:
-    r = _one(db.fetchone("SELECT * FROM style_rule.style_rule WHERE id=%s", (rule_id,)), "样式规则")
+    r = _one(db.fetchone(f"SELECT * FROM {db.SCHEMA}.style_rule WHERE id=%s", (rule_id,)), "样式规则")
     kw_a = tokenize(f"{r['name']} {r['business_scenario'] or '通用'}")
     kw_b = tokenize(r["content"])
     kw_c = tokenize(" ".join(map(str, (r["theme"] or {}).keys())))
     text = f"样式规则：{r['name']}\n适用：{r['business_scenario'] or '通用'}\n{r['content']}"
     vec = _embed_or_none(text)
     db.execute(
-        "UPDATE style_rule.style_rule SET kw_a=%s, kw_b=%s, kw_c=%s, kw_all=%s, embedding=%s::vector, embedding_sig=%s "
+        f"UPDATE {db.SCHEMA}.style_rule SET kw_a=%s, kw_b=%s, kw_c=%s, kw_all=%s, embedding=%s::vector, embedding_sig=%s "
         "WHERE id=%s",
         (kw_a, kw_b, kw_c, list(dict.fromkeys(kw_a + kw_b + kw_c)), vec,
          settings.embedding_signature if vec else None, rule_id),
@@ -598,21 +598,21 @@ def reindex_rule(rule_id: int) -> None:
 def list_rules(owner: str | None = None, all_owners: bool = True) -> list[dict]:
     """all_owners=True（管理员）：全部规则；否则：通用规则 + owner 本人的业务场景规则。"""
     if all_owners:
-        return db.fetchall(f"SELECT {SR_COLS} FROM style_rule.style_rule "
+        return db.fetchall(f"SELECT {SR_COLS} FROM {db.SCHEMA}.style_rule "
                            "ORDER BY (scope='scenario'), business_scenario NULLS FIRST, created_by NULLS FIRST, priority, id")
-    return db.fetchall(f"SELECT {SR_COLS} FROM style_rule.style_rule WHERE scope='general' OR created_by=%s "
+    return db.fetchall(f"SELECT {SR_COLS} FROM {db.SCHEMA}.style_rule WHERE scope='general' OR created_by=%s "
                        "ORDER BY (scope='scenario'), business_scenario NULLS FIRST, priority, id", (owner,))
 
 
 def get_rule(rule_id: int) -> dict:
-    return _one(db.fetchone(f"SELECT {SR_COLS} FROM style_rule.style_rule WHERE id=%s", (rule_id,)), "样式规则")
+    return _one(db.fetchone(f"SELECT {SR_COLS} FROM {db.SCHEMA}.style_rule WHERE id=%s", (rule_id,)), "样式规则")
 
 
 def create_rule(data: dict) -> dict:
     _validate_rule(data)
     items, content, theme = _rule_payload(data)
     row = db.fetchone(
-        "INSERT INTO style_rule.style_rule(name, scope, business_scenario, content, items, theme, priority, enabled, "
+        f"INSERT INTO {db.SCHEMA}.style_rule(name, scope, business_scenario, content, items, theme, priority, enabled, "
         "created_by) VALUES (%s,%s,%s,%s,%s,%s,%s,%s,%s) RETURNING id",
         (data["name"].strip(), data["scope"], data.get("business_scenario") if data["scope"] == "scenario" else None,
          content, db.jsonb(items), db.jsonb(theme), int(data.get("priority", 100)), data.get("enabled", True),
@@ -634,7 +634,7 @@ def update_rule(rule_id: int, data: dict) -> dict:
     # 保存新样式时保留旧分析要求原文；它们只在管理页的历史条目中可见。
     items.extend(it for it in current["items"] if it["category"] in design.RETIRED_ANALYSIS_CATEGORIES)
     db.execute(
-        "UPDATE style_rule.style_rule SET name=%s, scope=%s, business_scenario=%s, content=%s, items=%s, theme=%s, "
+        f"UPDATE {db.SCHEMA}.style_rule SET name=%s, scope=%s, business_scenario=%s, content=%s, items=%s, theme=%s, "
         "priority=%s, enabled=%s, updated_at=now() WHERE id=%s",
         (merged["name"].strip(), merged["scope"],
          merged.get("business_scenario") if merged["scope"] == "scenario" else None, content, db.jsonb(items),
@@ -645,7 +645,7 @@ def update_rule(rule_id: int, data: dict) -> dict:
 
 
 def delete_rule(rule_id: int) -> None:
-    db.execute("DELETE FROM style_rule.style_rule WHERE id=%s", (rule_id,))
+    db.execute(f"DELETE FROM {db.SCHEMA}.style_rule WHERE id=%s", (rule_id,))
 
 
 def _rule_layers(business_scenario: str | None, exclude_id: int | None = None, draft: dict | None = None,
@@ -653,7 +653,7 @@ def _rule_layers(business_scenario: str | None, exclude_id: int | None = None, d
     """按 内置样式 → 通用规则 → 业务场景规则 的顺序返回生效规则与主题层（可排除正在编辑的规则并放入草稿）。
     业务场景规则只取 owner（报告创建人）本人配置的；owner 为空时只有通用规则。"""
     rows = db.fetchall(
-        f"SELECT {SR_COLS} FROM style_rule.style_rule WHERE enabled AND "
+        f"SELECT {SR_COLS} FROM {db.SCHEMA}.style_rule WHERE enabled AND "
         "(scope='general' OR (business_scenario=%s AND created_by=%s)) ORDER BY (scope='scenario'), priority, id",
         (business_scenario, owner),
     )
@@ -728,9 +728,9 @@ _FRONTMATTER_KNOWN_KEYS = {
 
 TPL_COLS = ("t.id, t.name, t.dataset_id, t.user_requirement, t.analysis_goal, t.business_summary, t.summary, t.version, t.created_at, "
             "t.updated_at, t.created_by, t.template_type, d.business_scenario, "
-            "(SELECT e.name FROM permission.employee e WHERE e.emp_no = t.created_by) AS creator_name")
-TPL_DETAIL = (f"SELECT {TPL_COLS}, t.markdown FROM report_template.report_template t "
-              "LEFT JOIN dataset.dataset d ON d.id=t.dataset_id WHERE t.id=%s")
+            f"(SELECT e.name FROM {db.SCHEMA}.employee e WHERE e.emp_no = t.created_by) AS creator_name")
+TPL_DETAIL = (f"SELECT {TPL_COLS}, t.markdown FROM {db.SCHEMA}.report_template t "
+              f"LEFT JOIN {db.SCHEMA}.dataset d ON d.id=t.dataset_id WHERE t.id=%s")
 
 
 def _legacy_template(md: str) -> tuple[str, dict, dict] | None:
@@ -886,7 +886,7 @@ def template_access_level(template: dict, access: Access, *, connection=None) ->
     dataset_id = template.get("dataset_id")
     if not principal.registered or (dataset_id is not None and not access.can_dataset(dataset_id)):
         return None
-    sql = ("SELECT access_level FROM report_template.report_template_share "
+    sql = (f"SELECT access_level FROM {db.SCHEMA}.report_template_share "
            "WHERE template_id=%s AND emp_no=%s")
     params = (template["id"], principal.emp_no)
     share = connection.execute(sql, params).fetchone() if connection is not None else db.fetchone(sql, params)
@@ -926,11 +926,11 @@ def list_templates(q: str | None = None, owner: str | None = None, dataset_id: i
     level_sql, share_join = "'manage' AS access_level", ""
     if owner is not None:
         level_sql = "CASE WHEN t.created_by=%s THEN 'manage' ELSE COALESCE(sh.access_level, 'view') END AS access_level"
-        share_join = "LEFT JOIN report_template.report_template_share sh ON sh.template_id=t.id AND sh.emp_no=%s "
+        share_join = f"LEFT JOIN {db.SCHEMA}.report_template_share sh ON sh.template_id=t.id AND sh.emp_no=%s "
         params = [owner, owner, *params]
     rows = db.fetchall(
-        f"SELECT {TPL_COLS}, {level_sql} FROM report_template.report_template t "
-        f"LEFT JOIN dataset.dataset d ON d.id=t.dataset_id {share_join}{where} ORDER BY t.updated_at DESC", params)
+        f"SELECT {TPL_COLS}, {level_sql} FROM {db.SCHEMA}.report_template t "
+        f"LEFT JOIN {db.SCHEMA}.dataset d ON d.id=t.dataset_id {share_join}{where} ORDER BY t.updated_at DESC", params)
     for row in rows:
         summary = row["summary"]
         if summary.get("format") != "markdown":
@@ -947,7 +947,7 @@ def get_template(tpl_id: int) -> dict:
 
 def get_template_version(tpl_id: int, version: int) -> dict:
     row = _one(db.fetchone(
-        "SELECT version, markdown, created_at FROM report_template.report_template_version WHERE template_id=%s AND version=%s",
+        f"SELECT version, markdown, created_at FROM {db.SCHEMA}.report_template_version WHERE template_id=%s AND version=%s",
         (tpl_id, version),
     ), "模板版本")
     return _template_view(row)
@@ -956,7 +956,7 @@ def get_template_version(tpl_id: int, version: int) -> dict:
 
 def template_versions(tpl_id: int) -> list[dict]:
     return db.fetchall(
-        "SELECT version, created_at, length(markdown) AS size FROM report_template.report_template_version "
+        f"SELECT version, created_at, length(markdown) AS size FROM {db.SCHEMA}.report_template_version "
         "WHERE template_id=%s ORDER BY version DESC",
         (tpl_id,),
     )
@@ -1105,7 +1105,7 @@ def _validate_template_data(data: dict) -> str:
 def _save_template_in_tx(c, data: dict, tpl_id: int | None = None, *, expected_version: int | None = None,
                          principal: Principal | None = None) -> dict:
     md = data["markdown"]
-    cur = _one(c.execute("SELECT * FROM report_template.report_template WHERE id=%s FOR UPDATE", (tpl_id,)).fetchone(),
+    cur = _one(c.execute(f"SELECT * FROM {db.SCHEMA}.report_template WHERE id=%s FOR UPDATE", (tpl_id,)).fetchone(),
                "报告模板") if tpl_id is not None else None
     level = None
     if cur is not None and principal is not None:
@@ -1138,7 +1138,7 @@ def _save_template_in_tx(c, data: dict, tpl_id: int | None = None, *, expected_v
         }
         version = cur["version"] + int(any(cur[key] != value for key, value in updates.items()))
         c.execute(
-            "UPDATE report_template.report_template SET name=%s, dataset_id=%s, user_requirement=%s, "
+            f"UPDATE {db.SCHEMA}.report_template SET name=%s, dataset_id=%s, user_requirement=%s, "
             "analysis_goal=%s, business_summary=%s, markdown=%s, summary=%s, version=%s, "
             "template_type='business', updated_at=now() WHERE id=%s",
             (updates["name"], updates["dataset_id"], updates["user_requirement"], updates["analysis_goal"],
@@ -1147,7 +1147,7 @@ def _save_template_in_tx(c, data: dict, tpl_id: int | None = None, *, expected_v
     else:
         version = 1
         tpl_id = c.execute(
-            "INSERT INTO report_template.report_template(name, dataset_id, user_requirement, analysis_goal, business_summary, "
+            f"INSERT INTO {db.SCHEMA}.report_template(name, dataset_id, user_requirement, analysis_goal, business_summary, "
             "markdown, summary, created_by, template_type) VALUES (%s,%s,%s,%s,%s,%s,%s,%s,%s) RETURNING id",
             (name, data.get("dataset_id"), data.get("user_requirement") or "",
              data.get("analysis_goal") or "",
@@ -1155,7 +1155,7 @@ def _save_template_in_tx(c, data: dict, tpl_id: int | None = None, *, expected_v
              data.get("created_by"), "business"),
         ).fetchone()["id"]
     c.execute(
-        "INSERT INTO report_template.report_template_version(template_id, version, markdown) VALUES (%s,%s,%s) "
+        f"INSERT INTO {db.SCHEMA}.report_template_version(template_id, version, markdown) VALUES (%s,%s,%s) "
         "ON CONFLICT DO NOTHING",
         (tpl_id, version, md),
     )
@@ -1188,7 +1188,7 @@ def import_templates(
     if not principal.is_admin:
         if not permission.access_for(principal).can_dataset(dataset_id):
             raise PermissionDenied("无权使用该业务场景（数据集）")
-    _one(db.fetchone("SELECT id, business_scenario, enabled FROM dataset.dataset WHERE id=%s", (dataset_id,)), "业务场景")
+    _one(db.fetchone(f"SELECT id, business_scenario, enabled FROM {db.SCHEMA}.dataset WHERE id=%s", (dataset_id,)), "业务场景")
 
     if not isinstance(items, list) or not items:
         raise Invalid("请选择要导入的 .md 模板文件")
@@ -1219,14 +1219,14 @@ def import_templates(
     update_count = 0
     with db.conn() as c, c.transaction():
         ds_locked = _one(
-            c.execute("SELECT id, business_scenario FROM dataset.dataset WHERE id=%s FOR KEY SHARE", (dataset_id,)).fetchone(),
+            c.execute(f"SELECT id, business_scenario FROM {db.SCHEMA}.dataset WHERE id=%s FOR KEY SHARE", (dataset_id,)).fetchone(),
             "业务场景",
         )
         for item in parsed_items:
             existing = None
             if mode == "upsert" and principal.emp_no:
                 existing = c.execute(
-                    "SELECT id FROM report_template.report_template "
+                    f"SELECT id FROM {db.SCHEMA}.report_template "
                     "WHERE dataset_id=%s AND name=%s AND created_by=%s "
                     "ORDER BY updated_at DESC, id DESC LIMIT 1 FOR UPDATE",
                     (dataset_id, item["name"], principal.emp_no),
@@ -1276,18 +1276,18 @@ def import_templates(
 
 def delete_template(tpl_id: int) -> None:
     with db.conn() as c, c.transaction():
-        _one(c.execute("SELECT id FROM report_template.report_template WHERE id=%s FOR UPDATE", (tpl_id,)).fetchone(),
+        _one(c.execute(f"SELECT id FROM {db.SCHEMA}.report_template WHERE id=%s FOR UPDATE", (tpl_id,)).fetchone(),
              "报告模板")
         used = c.execute(
             "SELECT count(DISTINCT report_id) AS n FROM ("
-            "SELECT id AS report_id FROM report.report WHERE template_id=%s "
-            "UNION SELECT report_id FROM report.report_version WHERE template_id=%s"
+            f"SELECT id AS report_id FROM {db.SCHEMA}.report WHERE template_id=%s "
+            f"UNION SELECT report_id FROM {db.SCHEMA}.report_version WHERE template_id=%s"
             ") refs",
             (tpl_id, tpl_id),
         ).fetchone()
         if used and used["n"]:
             raise Invalid(f"仍有 {used['n']} 份报告关联该模板，无法删除")
-        c.execute("DELETE FROM report_template.report_template WHERE id=%s", (tpl_id,))
+        c.execute(f"DELETE FROM {db.SCHEMA}.report_template WHERE id=%s", (tpl_id,))
 
 
 def resolve_template_pair(template_id: int | None, template_version: int | None, *,
@@ -1309,14 +1309,14 @@ def require_report_template(principal: Principal | None, template_id: int | None
                       "请先调用 save_report_template 保存或读取已有模板")
     if type(template_id) is not int or template_id < 1 or type(template_version) is not int or template_version < 1:
         raise Invalid("template_id 和 template_version 须为正整数")
-    tpl_sql = "SELECT id, name, dataset_id, created_by, version FROM report_template.report_template WHERE id=%s"
+    tpl_sql = f"SELECT id, name, dataset_id, created_by, version FROM {db.SCHEMA}.report_template WHERE id=%s"
     if connection is not None:
         tpl = connection.execute(tpl_sql + " FOR KEY SHARE", (template_id,)).fetchone()
     else:
         tpl = db.fetchone(tpl_sql, (template_id,))
     if not tpl:
         raise NotFound(f"报告模板 #{template_id} 不存在，请先调用 save_report_template 保存模板")
-    ver_sql = "SELECT version FROM report_template.report_template_version WHERE template_id=%s AND version=%s"
+    ver_sql = f"SELECT version FROM {db.SCHEMA}.report_template_version WHERE template_id=%s AND version=%s"
     ver = connection.execute(ver_sql, (template_id, template_version)).fetchone() if connection is not None else db.fetchone(
         ver_sql, (template_id, template_version))
     if not ver:
@@ -1353,8 +1353,8 @@ REPORT_COLS = (
     "v.version AS revision, v.base_version, v.created_at AS version_created_at, v.created_by AS version_created_by, "
     "v.change_note, r.revision AS latest_version, COALESCE((v.meta->>'html_chars')::bigint, length(v.html)) AS size"
 )
-REPORT_SHARE_JOIN = " LEFT JOIN report.report_share s ON s.report_id=r.id AND s.emp_no=%s"
-REPORT_SELECTION_JOIN = " LEFT JOIN report.report_selection sel ON sel.report_id=r.id AND sel.emp_no=%s"
+REPORT_SHARE_JOIN = f" LEFT JOIN {db.SCHEMA}.report_share s ON s.report_id=r.id AND s.emp_no=%s"
+REPORT_SELECTION_JOIN = f" LEFT JOIN {db.SCHEMA}.report_selection sel ON sel.report_id=r.id AND sel.emp_no=%s"
 
 
 def report_links(report_id: int, version: int | None = None) -> dict:
@@ -1374,7 +1374,7 @@ def _report_access(principal: Principal, row: dict) -> str | None:
 
 def _report_target(connection, report_id: int) -> tuple[int, int | None]:
     alias = connection.execute(
-        "SELECT report_id, version FROM report.report_alias WHERE old_id=%s", (report_id,)
+        f"SELECT report_id, version FROM {db.SCHEMA}.report_alias WHERE old_id=%s", (report_id,)
     ).fetchone()
     return (alias["report_id"], alias["version"]) if alias else (report_id, None)
 
@@ -1385,10 +1385,10 @@ def list_reports(principal: Principal, template_id: int | None = None, q: str | 
     sql = (f"SELECT {REPORT_COLS}, t.name AS template_name, t.version AS template_latest_version, "
            "e.name AS creator_name, s.access_level, "
            "COALESCE(sel.version,r.revision) AS current_version, (sel.version IS NOT NULL) AS version_selected "
-           "FROM report.report r" + REPORT_SHARE_JOIN + REPORT_SELECTION_JOIN +
-           " JOIN report.report_version v ON v.report_id=r.id AND v.version=COALESCE(sel.version,r.revision) "
-           "LEFT JOIN report_template.report_template t ON t.id=v.template_id "
-           "LEFT JOIN permission.employee e ON e.emp_no=r.created_by")
+           f"FROM {db.SCHEMA}.report r" + REPORT_SHARE_JOIN + REPORT_SELECTION_JOIN +
+           f" JOIN {db.SCHEMA}.report_version v ON v.report_id=r.id AND v.version=COALESCE(sel.version,r.revision) "
+           f"LEFT JOIN {db.SCHEMA}.report_template t ON t.id=v.template_id "
+           f"LEFT JOIN {db.SCHEMA}.employee e ON e.emp_no=r.created_by")
     conds, params = [], [principal.emp_no, principal.emp_no]
     if template_id is not None:
         conds.append("v.template_id=%s")
@@ -1433,9 +1433,9 @@ def get_report(report_id: int, principal: Principal, with_html: bool = True, *,
             "(sel.version IS NOT NULL) AS version_selected, v.markdown IS NOT NULL AS has_source, "
             "CASE WHEN %s AND (v.source_owner=%s OR %s) THEN v.markdown END AS markdown, "
             "v.dataset_id, v.source_owner "
-            f"FROM report.report r{REPORT_SHARE_JOIN}{REPORT_SELECTION_JOIN} "
-            "LEFT JOIN report.report_version v ON v.report_id=r.id AND v.version=COALESCE(%s,sel.version,r.revision) "
-            "LEFT JOIN report_template.report_template t ON t.id=v.template_id "
+            f"FROM {db.SCHEMA}.report r{REPORT_SHARE_JOIN}{REPORT_SELECTION_JOIN} "
+            f"LEFT JOIN {db.SCHEMA}.report_version v ON v.report_id=r.id AND v.version=COALESCE(%s,sel.version,r.revision) "
+            f"LEFT JOIN {db.SCHEMA}.report_template t ON t.id=v.template_id "
             "WHERE r.id=%s",
             (with_source, principal.emp_no, principal.is_admin,
              principal.emp_no, principal.emp_no, version if version is not None else legacy_version, report_id)
@@ -1452,7 +1452,7 @@ def get_report(report_id: int, principal: Principal, with_html: bool = True, *,
     if row["source_available"]:
         if with_source and row["markdown"] is None:
             # 通过数据权限复核后，合作编辑者也可取回版本源码。
-            stored = db.fetchone("SELECT markdown FROM report.report_version WHERE report_id=%s AND version=%s",
+            stored = db.fetchone(f"SELECT markdown FROM {db.SCHEMA}.report_version WHERE report_id=%s AND version=%s",
                                  (row["id"], row["revision"]))
             row["markdown"] = stored["markdown"] if stored else None
     else:
@@ -1471,9 +1471,9 @@ def list_report_versions(report_id: int, principal: Principal) -> dict:
     versions = db.fetchall(
         "SELECT v.version, v.base_version, v.name, v.template_id, v.template_version, t.name AS template_name, "
         "v.created_at, v.created_by, v.change_note, v.meta, "
-        "e.name AS creator_name FROM report.report_version v "
-        "LEFT JOIN report_template.report_template t ON t.id=v.template_id "
-        "LEFT JOIN permission.employee e ON e.emp_no=v.created_by "
+        f"e.name AS creator_name FROM {db.SCHEMA}.report_version v "
+        f"LEFT JOIN {db.SCHEMA}.report_template t ON t.id=v.template_id "
+        f"LEFT JOIN {db.SCHEMA}.employee e ON e.emp_no=v.created_by "
         "WHERE v.report_id=%s ORDER BY v.version DESC", (report["id"],))
     report["versions"] = []
     for version in versions:
@@ -1493,7 +1493,7 @@ def report_html_hash(html: str) -> str:
 
 def _load_report_assets(c, digests: set[str]) -> dict[str, str]:
     return {row["sha256"]: row["body"] for row in c.execute(
-        "SELECT sha256, body FROM report.static_asset WHERE sha256=ANY(%s)", (sorted(digests),))}
+        f"SELECT sha256, body FROM {db.SCHEMA}.static_asset WHERE sha256=ANY(%s)", (sorted(digests),))}
 
 
 def _read_report_html(row: dict, connection=None) -> str:
@@ -1514,10 +1514,10 @@ def _store_report_html(c, html: str) -> str:
     folded, assets = report_data.deflate_static(html)
     if assets:
         known = {row["sha256"] for row in c.execute(
-            "SELECT sha256 FROM report.static_asset WHERE sha256=ANY(%s)", (sorted(assets),))}
+            f"SELECT sha256 FROM {db.SCHEMA}.static_asset WHERE sha256=ANY(%s)", (sorted(assets),))}
         for digest in sorted(assets.keys() - known):
             # 并发写入相同脚本时在唯一键上合并，脚本与报告版本在同一事务提交。
-            c.execute("INSERT INTO report.static_asset(sha256, body) VALUES (%s,%s) ON CONFLICT DO NOTHING",
+            c.execute(f"INSERT INTO {db.SCHEMA}.static_asset(sha256, body) VALUES (%s,%s) ON CONFLICT DO NOTHING",
                       (digest, assets[digest]))
     return folded
 
@@ -1527,16 +1527,16 @@ def migrate_report_versions() -> None:
     from .report_queries import source_target_hash
 
     with db.conn() as c, c.transaction():
-        c.execute("SELECT pg_advisory_xact_lock(4242002)")
+        c.execute("SELECT pg_advisory_xact_lock(hashtext(%s), 2)", (settings.pg_schema,))
         key = "report_evidence_migration_v1"
-        if c.execute("SELECT 1 FROM sys.setting WHERE key=%s", (key,)).fetchone():
+        if c.execute(f"SELECT 1 FROM {db.SCHEMA}.setting WHERE key=%s", (key,)).fetchone():
             return
-        c.execute("UPDATE report.report r SET html='' FROM report.report_version v "
+        c.execute(f"UPDATE {db.SCHEMA}.report r SET html='' FROM {db.SCHEMA}.report_version v "
                   "WHERE v.report_id=r.id AND v.version=r.revision AND r.html<>'' AND r.html=v.html")
         with c.cursor(name="legacy_report_assets") as rows:
             # 旧正文可能各自内联完整图表库，分批读取避免启动时一次加载所有大文档。
             rows.itersize = 16
-            rows.execute("SELECT report_id, version, html, meta FROM report.report_version "
+            rows.execute(f"SELECT report_id, version, html, meta FROM {db.SCHEMA}.report_version "
                          "WHERE html LIKE ANY(%s) FOR UPDATE", ([
                              '%data-srg-vendor="echarts"%', '%data-srg-asset="report-formatters.js"%',
                              '%data-srg-vendor="embedded"%', '%data-srg-asset="embedded"%',
@@ -1550,13 +1550,13 @@ def migrate_report_versions() -> None:
                     log.warning("无法核实旧脚本，保留原记录：报告 %s 版本 %s", row["report_id"], row["version"])
                     continue
                 if stored_html != row["html"]:
-                    c.execute("UPDATE report.report_version SET html=%s WHERE report_id=%s AND version=%s",
+                    c.execute(f"UPDATE {db.SCHEMA}.report_version SET html=%s WHERE report_id=%s AND version=%s",
                               (stored_html, row["report_id"], row["version"]))
         # 历史记录仅在来源修订可核实时升级。锁定来源直到迁移完成，避免同时修改地址。
         sources = {row["id"]: row for row in c.execute(
-            "SELECT id, type, config, updated_at FROM datasource.datasource FOR SHARE")}
+            f"SELECT id, type, config, updated_at FROM {db.SCHEMA}.datasource FOR SHARE")}
         rows = c.execute(
-            "SELECT report_id, version, meta FROM report.report_version "
+            f"SELECT report_id, version, meta FROM {db.SCHEMA}.report_version "
             "WHERE jsonb_path_exists(meta, '$.scopes[*] ? (!exists(@.source_target_version))') FOR UPDATE"
         ).fetchall()
         for row in rows:
@@ -1574,9 +1574,9 @@ def migrate_report_versions() -> None:
                 scope.update(source_target=source_target_hash(source, scope["tables"]), source_target_version=2)
                 changed = True
             if changed:
-                c.execute("UPDATE report.report_version SET meta=%s WHERE report_id=%s AND version=%s",
+                c.execute(f"UPDATE {db.SCHEMA}.report_version SET meta=%s WHERE report_id=%s AND version=%s",
                           (db.jsonb(meta), row["report_id"], row["version"]))
-        c.execute("INSERT INTO sys.setting(key, value) VALUES (%s, 'done')", (key,))
+        c.execute(f"INSERT INTO {db.SCHEMA}.setting(key, value) VALUES (%s, 'done')", (key,))
 
 
 def _report_name(name: str) -> str:
@@ -1590,7 +1590,7 @@ def _insert_report_version(c, report_id: int, version: int, base_version: int | 
                            meta: dict, template_id: int | None, template_version: int | None,
                            source: dict, created_by: str | None, change_note: str = "") -> None:
     c.execute(
-        "INSERT INTO report.report_version(report_id, version, base_version, name, html, meta, template_id, "
+        f"INSERT INTO {db.SCHEMA}.report_version(report_id, version, base_version, name, html, meta, template_id, "
         "template_version, markdown, dataset_id, source_owner, created_by, change_note) "
         "VALUES (%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s)",
         (report_id, version, base_version, name, html, db.jsonb(meta), template_id, template_version,
@@ -1620,7 +1620,7 @@ def save_report(name: str, html: str, template_id: int | None, template_version:
         source_data["template_version"] = template_version
         stored_html = _store_report_html(c, html)
         row = c.execute(
-            "INSERT INTO report.report(name, template_id, template_version, html, meta, created_by) "
+            f"INSERT INTO {db.SCHEMA}.report(name, template_id, template_version, html, meta, created_by) "
             "VALUES (%s,%s,%s,%s,%s,%s) RETURNING id, name, template_id, template_version, meta, created_at, created_by",
             (name, template_id, template_version, "", db.jsonb(meta), created_by),
         ).fetchone()
@@ -1637,25 +1637,25 @@ class ReportConflict(RuntimeError):
 def _lock_report(connection, report_id: int) -> dict:
     # 编辑、选择及授权变更锁定同一行。等待期间撤销的权限会在后续查询中生效。
     return _one(connection.execute(
-        "SELECT id, created_by, revision FROM report.report WHERE id=%s FOR UPDATE", (report_id,)).fetchone(), "报告")
+        f"SELECT id, created_by, revision FROM {db.SCHEMA}.report WHERE id=%s FOR UPDATE", (report_id,)).fetchone(), "报告")
 
 
 def _locked_report_access(c, report: dict, principal: Principal) -> str | None:
     if _report_access(principal, report) == "manage":
         return "manage"
-    share = c.execute("SELECT access_level FROM report.report_share WHERE report_id=%s AND emp_no=%s",
+    share = c.execute(f"SELECT access_level FROM {db.SCHEMA}.report_share WHERE report_id=%s AND emp_no=%s",
                       (report["id"], principal.emp_no)).fetchone()
     return _report_access(principal, {**report, **(share or {})})
 
 
 def _select_report_version(c, report_id: int, emp_no: str, version: int | None) -> None:
     if version is None:
-        c.execute("DELETE FROM report.report_selection WHERE report_id=%s AND emp_no=%s", (report_id, emp_no))
+        c.execute(f"DELETE FROM {db.SCHEMA}.report_selection WHERE report_id=%s AND emp_no=%s", (report_id, emp_no))
         return
-    _one(c.execute("SELECT version FROM report.report_version WHERE report_id=%s AND version=%s",
+    _one(c.execute(f"SELECT version FROM {db.SCHEMA}.report_version WHERE report_id=%s AND version=%s",
                    (report_id, version)).fetchone(), "报告版本")
     c.execute(
-        "INSERT INTO report.report_selection(report_id, emp_no, version) VALUES (%s,%s,%s) "
+        f"INSERT INTO {db.SCHEMA}.report_selection(report_id, emp_no, version) VALUES (%s,%s,%s) "
         "ON CONFLICT (report_id, emp_no) DO UPDATE SET version=EXCLUDED.version", (report_id, emp_no, version),
     )
 
@@ -1666,7 +1666,7 @@ def select_report_version(report_id: int, principal: Principal, version: int | N
         report = _lock_report(c, report_id)
         if _locked_report_access(c, report, principal) is None:
             raise PermissionDenied("无权查看该报告")
-        selected = _one(c.execute("SELECT meta FROM report.report_version WHERE report_id=%s AND version=%s",
+        selected = _one(c.execute(f"SELECT meta FROM {db.SCHEMA}.report_version WHERE report_id=%s AND version=%s",
                                   (report_id, version or report["revision"])).fetchone(), "报告版本")
         _require_report_data({**report, **selected}, principal)
         _select_report_version(c, report_id, principal.emp_no, version)
@@ -1693,10 +1693,10 @@ def update_report(report_id: int, principal: Principal, name: str, html: str | N
             base_version = legacy_version
         if base_version is None:
             # 默认基准为该员工当前选择；历史链接仍可直接指定其原始快照。
-            selected = c.execute("SELECT version FROM report.report_selection WHERE report_id=%s AND emp_no=%s",
+            selected = c.execute(f"SELECT version FROM {db.SCHEMA}.report_selection WHERE report_id=%s AND emp_no=%s",
                                  (report_id, principal.emp_no)).fetchone()
             base_version = selected["version"] if selected else row["revision"]
-        base = _one(c.execute("SELECT * FROM report.report_version WHERE report_id=%s AND version=%s",
+        base = _one(c.execute(f"SELECT * FROM {db.SCHEMA}.report_version WHERE report_id=%s AND version=%s",
                               (report_id, base_version)).fetchone(), "报告版本")
         _require_report_data({**base, "created_by": row["created_by"]}, principal)
         meta, source = (base["meta"], base) if rendered is None else rendered
@@ -1759,13 +1759,13 @@ def update_report(report_id: int, principal: Principal, name: str, html: str | N
         else:
             tid, tver = base["template_id"], base["template_version"]
             if tid is not None:
-                c.execute("SELECT id FROM report_template.report_template WHERE id=%s FOR KEY SHARE", (tid,))
+                c.execute(f"SELECT id FROM {db.SCHEMA}.report_template WHERE id=%s FOR KEY SHARE", (tid,))
         _insert_report_version(c, report_id, version, base_version, name, stored_html, meta, tid,
                                tver, source, principal.emp_no, change_note)
         # 保存后让编辑者跟随最新版本，其他员工原有的选择照常保留。
         _select_report_version(c, report_id, principal.emp_no, None)
         c.execute(
-            "UPDATE report.report SET name=%s, html=%s, meta=%s, template_id=%s, template_version=%s, revision=%s "
+            f"UPDATE {db.SCHEMA}.report SET name=%s, html=%s, meta=%s, template_id=%s, template_version=%s, revision=%s "
             "WHERE id=%s",
             (name, "", db.jsonb(meta), tid, tver, version, report_id),
         )
@@ -1780,20 +1780,20 @@ def _require_report_manager(principal: Principal, row: dict) -> None:
 def delete_report(report_id: int, principal: Principal) -> None:
     with db.conn() as c, c.transaction():
         _require_report_manager(principal, _lock_report(c, report_id))
-        c.execute("DELETE FROM report.report WHERE id=%s", (report_id,))
+        c.execute(f"DELETE FROM {db.SCHEMA}.report WHERE id=%s", (report_id,))
 
 
 def list_report_shares(report_id: int, principal: Principal) -> list[dict]:
     report = get_report(report_id, principal, with_html=False)
     _require_report_manager(principal, report)
-    return _list_shares("report.report_share", "report_id", report["id"])
+    return _list_shares(f"{db.SCHEMA}.report_share", "report_id", report["id"])
 
 
 def _list_shares(table: str, key: str, resource_id: int) -> list[dict]:
     return db.fetchall(
         "SELECT s.emp_no, COALESCE(e.name,'') AS name, COALESCE(e.enabled,false) AS enabled, "
         f"(e.emp_no IS NOT NULL) AS registered, s.access_level FROM {table} s "
-        f"LEFT JOIN permission.employee e ON e.emp_no=s.emp_no WHERE s.{key}=%s ORDER BY s.emp_no", (resource_id,))
+        f"LEFT JOIN {db.SCHEMA}.employee e ON e.emp_no=s.emp_no WHERE s.{key}=%s ORDER BY s.emp_no", (resource_id,))
 
 
 def search_report_recipients(report_id: int, principal: Principal, q: str) -> list[dict]:
@@ -1808,7 +1808,7 @@ def _search_share_recipients(owner: str | None, q: str) -> list[dict]:
     # 仅提供分享所需的目录字段，工号精确匹配优先，其余结果可继续缩小搜索范围。
     pattern = _contains_pattern(q)
     return db.fetchall(
-        "SELECT emp_no, name FROM permission.employee WHERE enabled AND emp_no IS DISTINCT FROM %s "
+        f"SELECT emp_no, name FROM {db.SCHEMA}.employee WHERE enabled AND emp_no IS DISTINCT FROM %s "
         "AND (emp_no ILIKE %s OR name ILIKE %s) "
         "ORDER BY (emp_no = %s) DESC, name, emp_no LIMIT 20",
         (owner, pattern, pattern, q.strip()))
@@ -1828,14 +1828,14 @@ def set_report_share(report_id: int, principal: Principal, emp_no: str, access_l
         _require_report_manager(principal, report)
         if emp_no == report["created_by"]:
             raise Invalid("报告创建人已拥有管理权限")
-        employee = c.execute("SELECT emp_no, name, enabled, roles, is_admin FROM permission.employee WHERE emp_no=%s FOR SHARE",
+        employee = c.execute(f"SELECT emp_no, name, enabled, roles, is_admin FROM {db.SCHEMA}.employee WHERE emp_no=%s FOR SHARE",
                              (emp_no,)).fetchone()
         if not employee or not employee["enabled"]:
             raise Invalid("接收人需先登记并启用，才能核实报告数据权限")
         _require_report_share_data(c, report, report["revision"],
                                    Principal(emp_no, is_admin=employee["is_admin"], roles=employee["roles"]))
         c.execute(
-            "INSERT INTO report.report_share(report_id, emp_no, access_level) VALUES (%s,%s,%s) "
+            f"INSERT INTO {db.SCHEMA}.report_share(report_id, emp_no, access_level) VALUES (%s,%s,%s) "
             "ON CONFLICT (report_id, emp_no) DO UPDATE SET access_level=EXCLUDED.access_level",
             (report_id, emp_no, access_level))
         return {"emp_no": emp_no, "name": employee["name"] if employee else "", "enabled": bool(employee),
@@ -1844,7 +1844,7 @@ def set_report_share(report_id: int, principal: Principal, emp_no: str, access_l
 
 def _require_report_share_data(connection, report: dict, version: int, principal: Principal) -> None:
     current = _one(connection.execute(
-        "SELECT meta FROM report.report_version WHERE report_id=%s AND version=%s", (report["id"], version),
+        f"SELECT meta FROM {db.SCHEMA}.report_version WHERE report_id=%s AND version=%s", (report["id"], version),
     ).fetchone(), "报告版本")
     if not current["meta"].get("scopes"):
         raise Invalid("报告缺少可验证来源，请重新取数并生成报告后分享")
@@ -1854,14 +1854,14 @@ def _require_report_share_data(connection, report: dict, version: int, principal
 def revoke_report_share(report_id: int, principal: Principal, emp_no: str) -> None:
     with db.conn() as c, c.transaction():
         _require_report_manager(principal, _lock_report(c, report_id))
-        c.execute("DELETE FROM report.report_share WHERE report_id=%s AND emp_no=%s", (report_id, emp_no.strip()))
+        c.execute(f"DELETE FROM {db.SCHEMA}.report_share WHERE report_id=%s AND emp_no=%s", (report_id, emp_no.strip()))
 
 
 # ============================ 场景和模板分享 ============================
 # SQL 标识符只从固定资源配置取值。两种资源共用目录查找和权限维护。
 _RESOURCE_SHARES = {
-    "dataset": ("dataset.dataset", "dataset.dataset_share", "dataset_id", "owner_emp_no", "业务场景"),
-    "template": ("report_template.report_template", "report_template.report_template_share",
+    "dataset": (f"{db.SCHEMA}.dataset", f"{db.SCHEMA}.dataset_share", "dataset_id", "owner_emp_no", "业务场景"),
+    "template": (f"{db.SCHEMA}.report_template", f"{db.SCHEMA}.report_template_share",
                  "template_id", "created_by", "报告模板"),
 }
 
@@ -1901,12 +1901,12 @@ def _require_share_data(connection, kind: str, resource_id: int, resource: dict,
     if not resource["enabled"] or not source or not source["enabled"]:
         raise Invalid("请先启用业务场景及其数据源")
     tables = {row["table_name"] for row in connection.execute(
-        "SELECT table_name FROM dataset.dataset_table WHERE dataset_id=%s", (resource_id,)).fetchall()}
+        f"SELECT table_name FROM {db.SCHEMA}.dataset_table WHERE dataset_id=%s", (resource_id,)).fetchall()}
     if not tables:
         raise Invalid("该业务场景尚未配置数据表")
     # 场景管理者授予本场景内的表权限。个人场景的授权以创建人仍能引用这些来源表为前提。
     if resource["owner"] is not None:
-        owner = connection.execute("SELECT emp_no, enabled, is_admin, roles FROM permission.employee WHERE emp_no=%s",
+        owner = connection.execute(f"SELECT emp_no, enabled, is_admin, roles FROM {db.SCHEMA}.employee WHERE emp_no=%s",
                                    (resource["owner"],)).fetchone()
         if not tables.issubset(permission.personal_scene_share_tables(source, owner)):
             raise PermissionDenied("该个人场景的创建人缺少当前来源表权限，请先恢复来源授权")
@@ -1919,7 +1919,7 @@ def set_resource_share(kind: str, resource_id: int, principal: Principal, emp_no
         resource = _share_resource(kind, resource_id, principal, connection=c)
         if emp_no == resource["owner"]:
             raise Invalid(f"{label}创建人已拥有管理权限")
-        employee = c.execute("SELECT name, enabled, roles, is_admin FROM permission.employee WHERE emp_no=%s FOR SHARE",
+        employee = c.execute(f"SELECT name, enabled, roles, is_admin FROM {db.SCHEMA}.employee WHERE emp_no=%s FOR SHARE",
                              (emp_no,)).fetchone()
         if not employee or not employee["enabled"]:
             raise Invalid("接收人须为已登记并启用的员工")
@@ -1968,7 +1968,7 @@ def list_share_links(kind: str, resource_id: int, principal: Principal) -> list[
     key = _SHARE_LINK_KEYS[kind]
     with db.conn() as c, c.transaction():
         _link_resource(c, kind, resource_id, principal)
-        rows = c.execute(f"SELECT id, token_cipher, report_version, access_level, expires_at FROM permission.share_link "
+        rows = c.execute(f"SELECT id, token_cipher, report_version, access_level, expires_at FROM {db.SCHEMA}.share_link "
                          f"WHERE {key}=%s AND expires_at > clock_timestamp() ORDER BY expires_at DESC", (resource_id,)).fetchall()
     return [_share_link_info(row) for row in rows]
 
@@ -1987,9 +1987,9 @@ def create_share_link(kind: str, resource_id: int, principal: Principal, level: 
         else:
             _require_share_data(c, _LINK_RESOURCE_KINDS[kind], resource_id, resource, principal)
         # 过期链接的领取记录可随链接清理，已领取的资源授权存放在原有分享表中。
-        c.execute(f"DELETE FROM permission.share_link WHERE {key}=%s AND expires_at <= clock_timestamp()", (resource_id,))
+        c.execute(f"DELETE FROM {db.SCHEMA}.share_link WHERE {key}=%s AND expires_at <= clock_timestamp()", (resource_id,))
         row = c.execute(
-            f"INSERT INTO permission.share_link(id, token_hash, token_cipher, {key}, report_version, access_level) "
+            f"INSERT INTO {db.SCHEMA}.share_link(id, token_hash, token_cipher, {key}, report_version, access_level) "
             "VALUES (%s,%s,%s,%s,%s,%s) RETURNING id, token_cipher, report_version, access_level, expires_at",
             (uuid4(), sha256(token.encode()).hexdigest(), cipher, resource_id, version, level),
         ).fetchone()
@@ -2000,13 +2000,13 @@ def revoke_share_link(kind: str, resource_id: int, link_id: UUID, principal: Pri
     key = _SHARE_LINK_KEYS[kind]
     with db.conn() as c, c.transaction():
         _link_resource(c, kind, resource_id, principal)
-        c.execute(f"DELETE FROM permission.share_link WHERE id=%s AND {key}=%s", (link_id, resource_id))
+        c.execute(f"DELETE FROM {db.SCHEMA}.share_link WHERE id=%s AND {key}=%s", (link_id, resource_id))
 
 
 def claim_share_link(token: str, principal: Principal) -> dict:
     digest = sha256(token.encode()).hexdigest()
     with db.conn() as c, c.transaction():
-        target = c.execute("SELECT id, dataset_id, template_id, report_id FROM permission.share_link "
+        target = c.execute(f"SELECT id, dataset_id, template_id, report_id FROM {db.SCHEMA}.share_link "
                            "WHERE token_hash=%s AND expires_at > clock_timestamp()", (digest,)).fetchone()
         if not target:
             raise ShareLinkExpired("领取链接已过期、已撤销或无效，请联系分享人获取新链接")
@@ -2017,12 +2017,12 @@ def claim_share_link(token: str, principal: Principal) -> dict:
             resource = _link_resource(c, kind, resource_id)
         except NotFound as exc:
             raise ShareLinkExpired("该分享资源已删除") from exc
-        link = c.execute("SELECT access_level, report_version FROM permission.share_link "
+        link = c.execute(f"SELECT access_level, report_version FROM {db.SCHEMA}.share_link "
                          "WHERE id=%s AND expires_at > clock_timestamp()",
                          (target["id"],)).fetchone()
         if not link:
             raise ShareLinkExpired("领取链接已过期或已撤销，请联系分享人获取新链接")
-        employee = c.execute("SELECT enabled, is_admin, roles FROM permission.employee WHERE emp_no=%s FOR SHARE",
+        employee = c.execute(f"SELECT enabled, is_admin, roles FROM {db.SCHEMA}.employee WHERE emp_no=%s FOR SHARE",
                              (principal.emp_no,)).fetchone()
         if not employee or not employee["enabled"]:
             raise PermissionDenied("请使用已登记并启用的员工账号领取")
@@ -2030,7 +2030,7 @@ def claim_share_link(token: str, principal: Principal) -> dict:
         version = link["report_version"]
         if kind == "reports":
             _require_report_share_data(c, resource, version, recipient)
-            table = "report.report_share"
+            table = f"{db.SCHEMA}.report_share"
             path = f"/reports/{resource_id}?version={version}"
         else:
             resource_kind = _LINK_RESOURCE_KINDS[kind]
@@ -2039,7 +2039,7 @@ def claim_share_link(token: str, principal: Principal) -> dict:
             path = f"/#{kind}/{resource_id}"
         level = "manage"
         if not _manages(recipient, resource["owner"]):
-            claimed = c.execute("SELECT 1 FROM permission.share_link_claim WHERE link_id=%s AND emp_no=%s",
+            claimed = c.execute(f"SELECT 1 FROM {db.SCHEMA}.share_link_claim WHERE link_id=%s AND emp_no=%s",
                                 (target["id"], recipient.emp_no)).fetchone()
             if claimed:
                 share = c.execute(f"SELECT access_level FROM {table} WHERE {key}=%s AND emp_no=%s",
@@ -2054,7 +2054,7 @@ def claim_share_link(token: str, principal: Principal) -> dict:
                     "CASE WHEN s.access_level='edit' THEN 'edit' ELSE EXCLUDED.access_level END RETURNING access_level",
                     (resource_id, recipient.emp_no, link["access_level"]),
                 ).fetchone()
-                c.execute("INSERT INTO permission.share_link_claim(link_id, emp_no) VALUES (%s,%s)",
+                c.execute(f"INSERT INTO {db.SCHEMA}.share_link_claim(link_id, emp_no) VALUES (%s,%s)",
                           (target["id"], recipient.emp_no))
             level = share["access_level"]
     return {"kind": kind, "access_level": level, "url": settings.public_path(path)}
@@ -2064,16 +2064,16 @@ def claim_share_link(token: str, principal: Principal) -> dict:
 def reindex_all(only_stale: bool = False) -> dict:
     cond = " WHERE embedding_sig IS DISTINCT FROM %s" if only_stale else ""
     params = (settings.embedding_signature,) if only_stale else None
-    ds_ids = [r["id"] for r in db.fetchall("SELECT id FROM dataset.dataset" + cond,
+    ds_ids = [r["id"] for r in db.fetchall(f"SELECT id FROM {db.SCHEMA}.dataset" + cond,
                                           (_dataset_index_signature(),) if only_stale else None)]
-    rule_ids = [r["id"] for r in db.fetchall("SELECT id FROM style_rule.style_rule" + cond, params)]
+    rule_ids = [r["id"] for r in db.fetchall(f"SELECT id FROM {db.SCHEMA}.style_rule" + cond, params)]
     for i in ds_ids:
         reindex_dataset(i)
     for i in rule_ids:
         reindex_rule(i)
     failed = db.fetchone(
-        "SELECT (SELECT count(*) FROM dataset.dataset WHERE embedding IS NULL) + "
-        "(SELECT count(*) FROM style_rule.style_rule WHERE embedding IS NULL) AS n"
+        f"SELECT (SELECT count(*) FROM {db.SCHEMA}.dataset WHERE embedding IS NULL) + "
+        f"(SELECT count(*) FROM {db.SCHEMA}.style_rule WHERE embedding IS NULL) AS n"
     )["n"]
     if not failed:
         db.set_setting("embedding_signature", settings.embedding_signature)
@@ -2081,7 +2081,7 @@ def reindex_all(only_stale: bool = False) -> dict:
 
 
 def load_custom_words() -> None:
-    rows = db.fetchall("SELECT business_scenario, tags, semantic_metrics FROM dataset.dataset")
+    rows = db.fetchall(f"SELECT business_scenario, tags, semantic_metrics FROM {db.SCHEMA}.dataset")
     words = []
     for r in rows:
         words.append(r["business_scenario"])
@@ -2093,20 +2093,20 @@ def load_custom_words() -> None:
 
 def stats() -> dict:
     return db.fetchone(
-        "SELECT (SELECT count(*) FROM datasource.datasource) AS datasources, "
-        "(SELECT count(*) FROM dataset.dataset) AS datasets, "
-        "(SELECT count(*) FROM style_rule.style_rule) AS style_rules, "
-        "(SELECT count(*) FROM report_template.report_template) AS templates, "
-        "(SELECT count(*) FROM report.report) AS reports, "
-        "(SELECT count(*) FROM permission.employee) AS employees"
+        f"SELECT (SELECT count(*) FROM {db.SCHEMA}.datasource) AS datasources, "
+        f"(SELECT count(*) FROM {db.SCHEMA}.dataset) AS datasets, "
+        f"(SELECT count(*) FROM {db.SCHEMA}.style_rule) AS style_rules, "
+        f"(SELECT count(*) FROM {db.SCHEMA}.report_template) AS templates, "
+        f"(SELECT count(*) FROM {db.SCHEMA}.report) AS reports, "
+        f"(SELECT count(*) FROM {db.SCHEMA}.employee) AS employees"
     )
 
 
 # ============================ 权限：员工 / 授权 / 令牌 ============================
 def list_employees() -> list[dict]:
     return db.fetchall(
-        "SELECT e.*, (SELECT count(*) FROM permission.table_grant g WHERE g.subject_type='employee' AND g.subject=e.emp_no) "
-        "AS direct_grants FROM permission.employee e ORDER BY e.emp_no")
+        f"SELECT e.*, (SELECT count(*) FROM {db.SCHEMA}.table_grant g WHERE g.subject_type='employee' AND g.subject=e.emp_no) "
+        f"AS direct_grants FROM {db.SCHEMA}.employee e ORDER BY e.emp_no")
 
 
 def save_employee(data: dict, emp_no: str | None = None) -> dict:
@@ -2122,14 +2122,14 @@ def save_employee(data: dict, emp_no: str | None = None) -> dict:
     if emp_no:
         # 只改系统身份时保留数据角色和启用状态；显式的 false、空数组仍会写入。
         return _one(db.fetchone(
-            "UPDATE permission.employee SET name=COALESCE(%s, name), department=COALESCE(%s, department), "
+            f"UPDATE {db.SCHEMA}.employee SET name=COALESCE(%s, name), department=COALESCE(%s, department), "
             "roles=COALESCE(%s, roles), is_admin=COALESCE(%s, is_admin), enabled=COALESCE(%s, enabled), "
             "updated_at=now() WHERE emp_no=%s RETURNING *",
             (name if "name" in data else None, department if "department" in data else None,
              roles if "roles" in data else None, data.get("is_admin"), data.get("enabled"), no)), "员工")
-    if db.fetchone("SELECT 1 AS x FROM permission.employee WHERE emp_no=%s", (no,)):
+    if db.fetchone(f"SELECT 1 AS x FROM {db.SCHEMA}.employee WHERE emp_no=%s", (no,)):
         raise Invalid(f"工号 {no} 已存在")
-    return db.fetchone("INSERT INTO permission.employee(emp_no, name, department, roles, is_admin, enabled) "
+    return db.fetchone(f"INSERT INTO {db.SCHEMA}.employee(emp_no, name, department, roles, is_admin, enabled) "
                        "VALUES (%s,%s,%s,%s,%s,%s) RETURNING *",
                        (no, name, department, roles, data.get("is_admin", False), data.get("enabled", True)))
 
@@ -2137,17 +2137,17 @@ def save_employee(data: dict, emp_no: str | None = None) -> dict:
 def delete_employee(emp_no: str) -> None:
     # 删除员工时撤销数据直授和报告授权，浏览器会话由外键一并清理。
     with db.conn() as c, c.transaction():
-        c.execute("DELETE FROM permission.table_grant WHERE subject_type='employee' AND subject=%s", (emp_no,))
-        deleted = c.execute("DELETE FROM permission.employee WHERE emp_no=%s RETURNING emp_no", (emp_no,)).fetchone()
+        c.execute(f"DELETE FROM {db.SCHEMA}.table_grant WHERE subject_type='employee' AND subject=%s", (emp_no,))
+        deleted = c.execute(f"DELETE FROM {db.SCHEMA}.employee WHERE emp_no=%s RETURNING emp_no", (emp_no,)).fetchone()
         if deleted:
-            c.execute("DELETE FROM report.report_share WHERE emp_no=%s", (emp_no,))
+            c.execute(f"DELETE FROM {db.SCHEMA}.report_share WHERE emp_no=%s", (emp_no,))
 
 
 def list_grants() -> list[dict]:
     return db.fetchall(
-        "SELECT g.*, d.business_scenario, e.name AS employee_name FROM permission.table_grant g "
-        "JOIN dataset.dataset d ON d.id=g.dataset_id "
-        "LEFT JOIN permission.employee e ON g.subject_type='employee' AND e.emp_no=g.subject "
+        f"SELECT g.*, d.business_scenario, e.name AS employee_name FROM {db.SCHEMA}.table_grant g "
+        f"JOIN {db.SCHEMA}.dataset d ON d.id=g.dataset_id "
+        f"LEFT JOIN {db.SCHEMA}.employee e ON g.subject_type='employee' AND e.emp_no=g.subject "
         "ORDER BY g.subject_type, g.subject, d.business_scenario, g.table_name")
 
 
@@ -2165,18 +2165,18 @@ def add_grants(data: dict) -> dict:
     bad = [t for t in tables if t != "*" and t not in valid]
     if bad:
         raise Invalid(f"数据集「{ds['business_scenario']}」中不存在表：{bad}")
-    if st == "employee" and not db.fetchone("SELECT 1 AS x FROM permission.employee WHERE emp_no=%s", (subject,)):
+    if st == "employee" and not db.fetchone(f"SELECT 1 AS x FROM {db.SCHEMA}.employee WHERE emp_no=%s", (subject,)):
         raise Invalid(f"工号 {subject} 未登记，请先在员工中添加")
     chosen = ["*"] if "*" in tables else tables
     rows = db.fetchall(
-        "INSERT INTO permission.table_grant(subject_type, subject, dataset_id, table_name) "
+        f"INSERT INTO {db.SCHEMA}.table_grant(subject_type, subject, dataset_id, table_name) "
         "SELECT %s,%s,%s,table_name FROM unnest(%s::text[]) AS names(table_name) "
         "ON CONFLICT DO NOTHING RETURNING id", (st, subject, ds["id"], chosen))
     return {"added": len(rows)}
 
 
 def delete_grant(grant_id: int) -> None:
-    db.execute("DELETE FROM permission.table_grant WHERE id=%s", (grant_id,))
+    db.execute(f"DELETE FROM {db.SCHEMA}.table_grant WHERE id=%s", (grant_id,))
 
 
 __all__ = ["NotFound", "Invalid", "ConnectorError"]

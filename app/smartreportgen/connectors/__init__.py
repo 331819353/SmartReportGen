@@ -4,7 +4,6 @@ from __future__ import annotations
 import threading
 
 from .. import crypto
-from .api import APIConnector
 from .base import Connector, ConnectorError, ensure_readonly, profile
 from .sql import SQLConnector
 
@@ -25,7 +24,13 @@ def get_connector(ds: dict) -> Connector:
         if hit and hit[0] == stamp:
             return hit[1]
         secret = crypto.decrypt(ds.get("secret"))
-        conn: Connector = APIConnector(ds, secret) if ds["type"] == "api" else SQLConnector(ds, secret)
+        if ds["type"] == "api":
+            # 只有用户明确选择既有 HTTP 业务源时才加载对应驱动，系统启用 PG 不需要它。
+            from .api import APIConnector
+
+            conn: Connector = APIConnector(ds, secret)
+        else:
+            conn = SQLConnector(ds, secret)
         if ds.get("id"):
             if hit:
                 hit[1].close()

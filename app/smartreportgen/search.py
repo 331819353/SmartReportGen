@@ -12,7 +12,7 @@ log = logging.getLogger(__name__)
 RRF_K = 60
 FIELD_W = {"a": 3.0, "b": 1.5, "c": 1.0}
 
-_TABLES = {"dataset": "dataset.dataset", "style_rule": "style_rule.style_rule"}
+_TABLES = {"dataset": f"{db.SCHEMA}.dataset", "style_rule": f"{db.SCHEMA}.style_rule"}
 
 
 def _keyword(table: str, tokens: list[str], where: str, params: dict, limit: int) -> list[dict]:

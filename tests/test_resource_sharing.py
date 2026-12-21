@@ -1,7 +1,7 @@
 """验证场景与模板的分享、独立授权以及管理台预览链接。"""
 from __future__ import annotations
 
-from datetime import datetime, timezone
+from datetime import datetime
 import os
 from pathlib import Path
 from urllib.parse import parse_qs, urlsplit
@@ -13,34 +13,29 @@ from fastapi.testclient import TestClient
 from smartreportgen import api, auth, db, iam, mcp_server, repo, report_queries
 from smartreportgen.auth import Principal
 from smartreportgen.config import settings
-from smartreportgen.connectors.api import APIConnector
 from smartreportgen.permission import access_for
 
 
 @pytest.fixture
-def shared_resources(monkeypatch):
-    url = os.environ.get("SRG_TEST_DATABASE_URL")
-    if not url:
-        pytest.skip("需要独立 PostgreSQL 测试库（SRG_TEST_DATABASE_URL）")
-    monkeypatch.setattr(settings, "database_url", url)
+def shared_resources(monkeypatch, shared_postgres):
+    """仅在外层回滚事务中准备本次测试的员工、共享权限与场景。"""
     monkeypatch.setattr(settings, "public_base_url", "http://admin.test")
-    db.init_db()
     suffix = uuid4().hex[:8]
     owner, member, outsider, admin = (Principal(f"{role}-{suffix}", is_admin=role == "admin")
                                      for role in ("owner", "member", "outsider", "admin"))
-    policy = {"scenario_tables": [{"table_name": "facts", "employees": [owner.emp_no, member.emp_no],
+    policy = {"search_path": settings.pg_search_path, "scenario_tables": [{"table_name": "facts", "employees": [owner.emp_no, member.emp_no],
                                    "row_filters": [{"column": "region", "values": ["华东"]}]}]}
     with db.conn() as c, c.transaction():
         for principal in (owner, member, outsider, admin):
-            c.execute("INSERT INTO permission.employee(emp_no,name,is_admin) VALUES (%s,%s,%s)",
+            c.execute(f"INSERT INTO {db.SCHEMA}.employee(emp_no,name,is_admin) VALUES (%s,%s,%s)",
                       (principal.emp_no, principal.emp_no, principal.is_admin))
-        source_id = c.execute("INSERT INTO datasource.datasource(name,type,config) VALUES (%s,'api',%s) RETURNING id",
+        source_id = c.execute(f"INSERT INTO {db.SCHEMA}.datasource(name,type,config) VALUES (%s,'postgresql',%s) RETURNING id",
                               (suffix, db.jsonb(policy))).fetchone()["id"]
         system_id = c.execute(
-            "INSERT INTO dataset.dataset(business_scenario,business_description,datasource_id) "
+            f"INSERT INTO {db.SCHEMA}.dataset(business_scenario,business_description,datasource_id) "
             "VALUES (%s,'系统分析',%s) RETURNING id", (f"系统场景 {suffix}", source_id),
         ).fetchone()["id"]
-        c.execute("INSERT INTO dataset.dataset_table(dataset_id,table_name) VALUES (%s,'facts'),(%s,'detail')",
+        c.execute(f"INSERT INTO {db.SCHEMA}.dataset_table(dataset_id,table_name) VALUES (%s,'facts'),(%s,'detail')",
                   (system_id, system_id))
     scene = repo.create_dataset({"business_scenario": f"个人场景 {suffix}", "business_description": "经营分析",
                                  "datasource_id": source_id, "tables": [{"table_name": "facts"}]}, owner)
@@ -51,8 +46,6 @@ def shared_resources(monkeypatch):
     monkeypatch.setattr(api.auth, "verify_bearer", tokens.__getitem__)
     monkeypatch.setattr(api.iam, "configured", lambda: True)
     yield TestClient(api.app), scene, system_id, template, standalone, owner, member, outsider, admin
-    db.pool().close()
-    db._pool = None
 
 
 def _headers(principal):
@@ -71,10 +64,20 @@ def test_scene_share_levels_and_source_revocation(shared_resources, monkeypatch)
     assert share(outsider.emp_no, "view").status_code == 200
     assert access_for(outsider).tables == {scene["id"]: {"facts"}}
     assert not client.get(f"/api/datasources/{scene['datasource_id']}", headers=other).json()["can_build_scene"]
-    # 用内存数据验证分享带来的查询权限仍限定在场景内，并应用数据源固定行范围。
-    connector = APIConnector(repo.get_datasource(scene["datasource_id"]), "")
-    connector.fetch = lambda _: [{"region": "华东", "amount": 10}, {"region": "华西", "amount": 999}]
-    monkeypatch.setattr(mcp_server.services, "get_connector", lambda _: connector)
+    class SharedFacts:
+        """在已核实的 PostgreSQL 连接内用 CTE 验证行过滤，无需生成持久化测试表。"""
+
+        def query(self, sql, limit, *, params=None, tables=None):
+            """执行场景重写后的查询和绑定参数，只允许引用本例中的 facts。"""
+            assert tables == ["facts"] and f'{db.SCHEMA}.facts' in sql
+            # 将项目限定的表引用指向本次 CTE，避免访问任何已存在的业务表。
+            query = "WITH facts(region, amount) AS (VALUES ('华东', 10), ('华西', 999)) " + sql.replace(
+                f'{db.SCHEMA}.facts', 'facts')
+            rows = db.fetchall(query, params)
+            return {"columns": list(rows[0]), "rows": [list(r.values()) for r in rows[:limit]],
+                    "truncated": len(rows) > limit}
+
+    monkeypatch.setattr(mcp_server.services, "get_connector", lambda _: SharedFacts())
     monkeypatch.setattr(mcp_server, "_access", lambda _: access_for(outsider))
     result = mcp_server.run_query(scene["id"], "SELECT SUM(amount) FROM facts", None)
     assert result["ok"] and result["rows"] == [[10]], result
@@ -111,7 +114,7 @@ def test_scene_share_levels_and_source_revocation(shared_resources, monkeypatch)
     assert share(member.emp_no, "edit").status_code == 200
 
     # 撤销创建人的来源授权后，即使接收人仍可引用源表，已有场景分享也会停止授权。
-    db.execute("UPDATE datasource.datasource SET config=%s WHERE id=%s",
+    db.execute(f"UPDATE {db.SCHEMA}.datasource SET config=%s WHERE id=%s",
                (db.jsonb({"scenario_tables": [{"table_name": "facts", "employees": [member.emp_no]}]}),
                 scene["datasource_id"]))
     assert client.get(path, headers=received).status_code == 404
@@ -125,7 +128,7 @@ def test_scene_share_levels_and_source_revocation(shared_resources, monkeypatch)
     assert share(member.emp_no, "edit", system_path, root).status_code == 200
     assert access_for(member).tables[system] == {"facts", "detail"}
     assert client.get(system_path, headers=received).json()["access_level"] == "edit"
-    db.execute("INSERT INTO permission.table_grant(subject_type,subject,dataset_id,table_name) "
+    db.execute(f"INSERT INTO {db.SCHEMA}.table_grant(subject_type,subject,dataset_id,table_name) "
                "VALUES ('employee',%s,%s,'facts')", (member.emp_no, system))
     assert client.delete(system_path + f"/shares/{member.emp_no}", headers=root).status_code == 200
     assert client.get(system_path, headers=received).json()["access_level"] == "view"
@@ -188,17 +191,19 @@ def test_claim_links_for_scene_template_and_report(shared_resources):
 
     scope = report_queries.scope_for(scene_id, scene, repo.get_datasource(scene["datasource_id"]), ["facts"])
     with db.conn() as c, c.transaction():
-        report_id = c.execute("INSERT INTO report.report(name,html,created_by,revision) "
+        report_id = c.execute(f"INSERT INTO {db.SCHEMA}.report(name,html,created_by,revision) "
                               "VALUES ('分享报告','',%s,2) RETURNING id", (owner.emp_no,)).fetchone()["id"]
         for version in (1, 2):
-            c.execute("INSERT INTO report.report_version(report_id,version,name,html,meta,created_by) "
+            c.execute(f"INSERT INTO {db.SCHEMA}.report_version(report_id,version,name,html,meta,created_by) "
                       "VALUES (%s,%s,'分享报告','<p>报告</p>',%s,%s)",
                       (report_id, version, db.jsonb({"scopes": [scope]}), owner.emp_no))
     report = issue(f"/api/share-links/reports/{report_id}", version=1)
     linked = issue(linked_template, "edit")
     invite = issue(scene_links, "edit")
     expires = datetime.fromisoformat(invite["expires_at"])
-    assert 86300 < (expires - datetime.now(timezone.utc)).total_seconds() <= 86400
+    # 链接使用 PostgreSQL 的时钟签发，外部数据库与应用主机可能存在微小时差。
+    issued_now = db.fetchone("SELECT clock_timestamp() AS now")["now"]
+    assert 86300 < (expires - issued_now).total_seconds() <= 86400
     assert client.get(scene_links, headers=own).json() == [invite]
     assert client.get(scene_links, headers=received).status_code == 403
     assert claim(invite, {}).status_code == 401
@@ -228,7 +233,7 @@ def test_claim_links_for_scene_template_and_report(shared_resources):
     solo_path = f"/api/share-links/templates/{standalone['id']}"
     solo = issue(solo_path)
     assert claim(solo, other).status_code == 200
-    db.execute("UPDATE permission.share_link SET expires_at=clock_timestamp() WHERE id=%s", (solo["id"],))
+    db.execute(f"UPDATE {db.SCHEMA}.share_link SET expires_at=clock_timestamp() WHERE id=%s", (solo["id"],))
     assert claim(solo, received).status_code == 410
     assert client.get(solo_path, headers=own).json() == []
     assert client.get(f"/api/templates/{standalone['id']}", headers=other).status_code == 200

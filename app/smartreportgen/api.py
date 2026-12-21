@@ -40,17 +40,13 @@ if not (DOCS / "HTTP_API.md").is_file():
 
 @asynccontextmanager
 async def lifespan(_app: FastAPI):
-    need = db.init_db()
-    repo.migrate_report_versions()
-    repo.load_custom_words()
-    seed.seed_if_needed()
-    seed.migrate()
-    if need:
-        log.info("向量模型/维度变化，重建向量：%s", repo.reindex_all())
-    else:
-        stale = repo.reindex_all(only_stale=True)
-        if stale["datasets"] or stale["style_rules"]:
-            log.info("补齐未向量化记录：%s", stale)
+    """由 API 在已有 PostgreSQL 中初始化项目表与索引，再按需更新报告版本和向量。"""
+    need = await run_in_threadpool(db.init_db)
+    await run_in_threadpool(repo.migrate_report_versions)
+    await run_in_threadpool(repo.load_custom_words)
+    indexed = await run_in_threadpool(repo.reindex_all, only_stale=not need)
+    if indexed["datasets"] or indexed["style_rules"]:
+        log.info("已更新项目向量：%s", indexed)
     if not iam.configured():
         log.warning("海尔 IAM 未配置齐全（缺 %s），受保护的接口不可用", "、".join(iam.missing_vars()))
     try:
@@ -284,7 +280,7 @@ def index():
 
 @app.get("/healthz")
 def healthz():
-    db.fetchone("SELECT 1")
+    db.check_database()
     return {"ok": True}
 
 
@@ -480,7 +476,7 @@ def _require_dataset(request: Request, dataset_id) -> None:
 
 
 def _scenario_dataset(name: str | None) -> dict | None:
-    return db.fetchone("SELECT id FROM dataset.dataset WHERE business_scenario=%s", (name,)) if name else None
+    return db.fetchone(f"SELECT id FROM {db.SCHEMA}.dataset WHERE business_scenario=%s", (name,)) if name else None
 
 
 @app.get("/api/meta")
@@ -1326,7 +1322,7 @@ def grant_delete(grant_id: int):
 
 @app.get("/api/permissions/check")
 def perm_check(emp_no: str):
-    emp = db.fetchone("SELECT * FROM permission.employee WHERE emp_no=%s", (emp_no,))
+    emp = db.fetchone(f"SELECT * FROM {db.SCHEMA}.employee WHERE emp_no=%s", (emp_no,))
     if not emp:
         return J({"registered": False, "all": False, "datasets": []})
     p = auth.Principal(emp_no=emp_no, name=emp["name"], is_admin=emp["is_admin"] and emp["enabled"], registered=emp["enabled"],

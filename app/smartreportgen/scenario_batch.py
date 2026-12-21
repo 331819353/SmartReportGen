@@ -525,7 +525,7 @@ def batch_save_scenarios(
 
     existing_rows = db.fetchall(
         "SELECT id, business_scenario, business_description, analysis_approach, datasource_id, "
-        "tags, enabled, semantic_metrics, owner_emp_no FROM dataset.dataset"
+        f"tags, enabled, semantic_metrics, owner_emp_no FROM {db.SCHEMA}.dataset"
     )
     existing_by_id = {r["id"]: r for r in existing_rows}
     existing_by_name = {r["business_scenario"]: r for r in existing_rows}
@@ -541,7 +541,7 @@ def batch_save_scenarios(
     if need_existing_tables and existing_rows:
         for trow in db.fetchall(
             "SELECT id, dataset_id, table_name, table_description, sort, row_filters "
-            "FROM dataset.dataset_table ORDER BY dataset_id, sort, id"
+            f"FROM {db.SCHEMA}.dataset_table ORDER BY dataset_id, sort, id"
         ):
             existing_tables_by_ds.setdefault(trow["dataset_id"], []).append(trow)
 
@@ -553,7 +553,7 @@ def batch_save_scenarios(
         for it in items
     )
     registered_employees = (
-        {r["emp_no"] for r in db.fetchall("SELECT emp_no FROM permission.employee")}
+        {r["emp_no"] for r in db.fetchall(f"SELECT emp_no FROM {db.SCHEMA}.employee")}
         if has_employee_grants
         else set()
     )
@@ -790,7 +790,7 @@ def batch_save_scenarios(
                 for op in prepared_ops:
                     if op["action"] == "create":
                         row = c.execute(
-                            "INSERT INTO dataset.dataset(business_scenario, business_description, analysis_approach, "
+                            f"INSERT INTO {db.SCHEMA}.dataset(business_scenario, business_description, analysis_approach, "
                             "datasource_id, tags, enabled, semantic_metrics, owner_emp_no) "
                             "VALUES (%s,%s,%s,%s,%s,%s,%s,%s) RETURNING id",
                             (op["business_scenario"], op["business_description"], op["analysis_approach"],
@@ -802,7 +802,7 @@ def batch_save_scenarios(
                         cur = op["cur"]
                         ds_id = cur["id"]
                         c.execute(
-                            "UPDATE dataset.dataset SET business_scenario=%s, business_description=%s, "
+                            f"UPDATE {db.SCHEMA}.dataset SET business_scenario=%s, business_description=%s, "
                             "analysis_approach=%s, datasource_id=%s, tags=%s, enabled=%s, semantic_metrics=%s, "
                             "updated_at=now() WHERE id=%s",
                             (op["business_scenario"], op["business_description"], op["analysis_approach"],
@@ -812,12 +812,12 @@ def batch_save_scenarios(
                             repo._save_tables(c, ds_id, op["tables"])
                         if cur["business_scenario"] != op["business_scenario"]:
                             c.execute(
-                                "UPDATE style_rule.style_rule SET business_scenario=%s WHERE business_scenario=%s",
+                                f"UPDATE {db.SCHEMA}.style_rule SET business_scenario=%s WHERE business_scenario=%s",
                                 (op["business_scenario"], cur["business_scenario"]),
                             )
                     for grant in op["grants"]:
                         inserted = c.execute(
-                            "INSERT INTO permission.table_grant(subject_type, subject, dataset_id, table_name) "
+                            f"INSERT INTO {db.SCHEMA}.table_grant(subject_type, subject, dataset_id, table_name) "
                             "SELECT %s,%s,%s,table_name FROM unnest(%s::text[]) AS names(table_name) "
                             "ON CONFLICT DO NOTHING RETURNING id",
                             (grant["subject_type"], grant["subject"], ds_id, grant["tables"]),
@@ -947,7 +947,7 @@ def export_scenarios_xlsx(
     if principal.is_admin and full_datasets:
         ds_ids = [d["id"] for d in full_datasets]
         for g in db.fetchall(
-            "SELECT dataset_id, subject_type, subject FROM permission.table_grant "
+            f"SELECT dataset_id, subject_type, subject FROM {db.SCHEMA}.table_grant "
             "WHERE dataset_id = ANY(%s) AND table_name='*' ORDER BY subject_type, subject",
             (ds_ids,),
         ):

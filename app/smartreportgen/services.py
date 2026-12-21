@@ -72,7 +72,11 @@ def describe_table(ds_row: dict, table: str, sample_rows: int = 5, profile_rows:
     # 样本只覆盖前若干行：对日期/数值列补充全表最值，避免误判时间范围
     span_cols = [p["column"] for p in out["profile"] if p["kind"] in ("datetime", "number")][:30]
     if include_extrema and span_cols and (rules or re.fullmatch(r"[\w.$#]+", table)):
-        exprs = ", ".join(f"MIN({c}) AS mn_{i}, MAX({c}) AS mx_{i}" for i, c in enumerate(span_cols))
+        # 结果列名会转为小写。聚合时使用目录里的原名并按方言引用，保留 PG 大小写及特殊字符。
+        original = {c["name"]: c.get("source_name") or c["name"] for c in out["columns"]}
+        dialect = DIALECT[ds_row["type"]]
+        fields = [exp.column(original.get(c, c), quoted=True).sql(dialect=dialect) for c in span_cols]
+        exprs = ", ".join(f"MIN({c}) AS mn_{i}, MAX({c}) AS mx_{i}" for i, c in enumerate(fields))
         try:
             with measure("describe.extrema"):
                 row = query(f"SELECT {exprs} FROM {source}", 1)["rows"][0]

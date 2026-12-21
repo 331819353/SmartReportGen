@@ -12,7 +12,7 @@ from unittest.mock import patch
 import openpyxl
 from fastapi.testclient import TestClient
 
-from smartreportgen import api, auth, iam, mcp_server, repo, scenario_batch
+from smartreportgen import api, auth, db, iam, mcp_server, repo, scenario_batch
 from smartreportgen.auth import Principal
 from smartreportgen.connectors.base import Connector
 from smartreportgen.permission import Access
@@ -179,23 +179,23 @@ class _FakeStore:
         }
 
     def fetchall(self, sql: str, params=None):
-        if "FROM dataset.dataset" in sql and "dataset_table" not in sql:
+        if f"FROM {db.SCHEMA}.dataset" in sql and "dataset_table" not in sql:
             return [deepcopy(self.datasets[k]) for k in sorted(self.datasets)]
-        if "FROM dataset.dataset_table" in sql:
+        if f"FROM {db.SCHEMA}.dataset_table" in sql:
             rows = []
             for ds_id in sorted(self.tables):
                 for t in self.tables[ds_id]:
                     rows.append({**deepcopy(t), "dataset_id": ds_id})
             return rows
-        if "FROM permission.employee" in sql:
+        if f"FROM {db.SCHEMA}.employee" in sql:
             return [{"emp_no": k} for k in sorted(self.employees)]
-        if "FROM permission.table_grant" in sql:
+        if f"FROM {db.SCHEMA}.table_grant" in sql:
             ds_ids = set(params[0]) if params else set()
             return [deepcopy(g) for g in self.grants if g["dataset_id"] in ds_ids and g["table_name"] == "*"]
         return []
 
     def fetchone(self, sql: str, params=None):
-        if "FROM permission.employee WHERE emp_no=%s" in sql:
+        if f"FROM {db.SCHEMA}.employee WHERE emp_no=%s" in sql:
             return deepcopy(self.employees.get(params[0]))
         return None
 
@@ -235,7 +235,7 @@ class _FakeStore:
                 return _Tx()
 
             def execute(self_c, sql: str, params=None):
-                if sql.startswith("INSERT INTO dataset.dataset("):
+                if sql.startswith(f"INSERT INTO {db.SCHEMA}.dataset("):
                     sc, desc, app, ds_id, tags, enabled, metrics, owner = params
                     new_id = store._next_ds_id
                     store._next_ds_id += 1
@@ -251,7 +251,7 @@ class _FakeStore:
                         "owner_emp_no": owner,
                     }
                     return _FakeCursor([{"id": new_id}])
-                if sql.startswith("UPDATE dataset.dataset SET "):
+                if sql.startswith(f"UPDATE {db.SCHEMA}.dataset SET "):
                     sc, desc, app, ds_id, tags, enabled, metrics, target_id = params
                     cur = store.datasets[target_id]
                     cur.update({
@@ -264,10 +264,10 @@ class _FakeStore:
                         "semantic_metrics": deepcopy(metrics.obj if hasattr(metrics, "obj") else metrics),
                     })
                     return _FakeCursor([])
-                if sql.startswith("DELETE FROM dataset.dataset_table"):
+                if sql.startswith(f"DELETE FROM {db.SCHEMA}.dataset_table"):
                     store.tables[params[0]] = []
                     return _FakeCursor([])
-                if sql.startswith("INSERT INTO dataset.dataset_table"):
+                if sql.startswith(f"INSERT INTO {db.SCHEMA}.dataset_table"):
                     ds_id, tname, tdesc, sort, rf = params
                     tid = store._next_table_id
                     store._next_table_id += 1
@@ -279,7 +279,7 @@ class _FakeStore:
                         "row_filters": deepcopy(rf.obj if hasattr(rf, "obj") else rf),
                     })
                     return _FakeCursor([])
-                if sql.startswith("INSERT INTO permission.table_grant"):
+                if sql.startswith(f"INSERT INTO {db.SCHEMA}.table_grant"):
                     st, subj, ds_id, tbls = params
                     inserted = []
                     for t in tbls:
@@ -298,10 +298,10 @@ class _FakeStore:
         yield _Conn()
 
     def save_tables(self, c, dataset_id: int, tables: list[dict]):
-        c.execute("DELETE FROM dataset.dataset_table WHERE dataset_id=%s", (dataset_id,))
+        c.execute(f"DELETE FROM {db.SCHEMA}.dataset_table WHERE dataset_id=%s", (dataset_id,))
         for i, t in enumerate(tables):
             c.execute(
-                "INSERT INTO dataset.dataset_table(dataset_id, table_name, table_description, sort, row_filters) "
+                f"INSERT INTO {db.SCHEMA}.dataset_table(dataset_id, table_name, table_description, sort, row_filters) "
                 "VALUES (%s,%s,%s,%s,%s)",
                 (dataset_id, t["table_name"], t.get("table_description") or "", i, t["row_filters"]),
             )
@@ -761,9 +761,9 @@ class ReindexDatasetsOrderTest(unittest.TestCase):
         calls: list[str] = []
 
         def _fake_fetchall(sql, params=None):
-            if "FROM dataset.dataset WHERE" in sql:
+            if f"FROM {db.SCHEMA}.dataset WHERE" in sql:
                 return ds_rows
-            if "FROM dataset.dataset_table WHERE" in sql:
+            if f"FROM {db.SCHEMA}.dataset_table WHERE" in sql:
                 return table_rows
             return []
 

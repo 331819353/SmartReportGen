@@ -10,20 +10,31 @@
 
 [主流程与 MCP 用法](skills/smart-report/SKILL.md) · [HTML 拼装指南](skills/smart-report/references/html-assembly.md)
 
-## 快速开始
+## 使用 Docker 快速开始
 
 ```bash
-cp .env.example .env          # 配置海尔 IAM、SECRET_KEY 与向量模型（详见 docs/DEPLOYMENT.md）
-docker compose up -d --build
+docker info                  # 确认 Docker Engine / Docker Desktop 已启动
+docker image ls              # 优先复用本机兼容的镜像
+docker compose version
+cp -n .env.example .env      # 填写外部 PG 连接参数、PG_SCHEMA、随机 SECRET_KEY 和海尔 IAM
+chmod 600 .env
+docker compose build api     # API 与 MCP 共用同一份本地镜像
+docker compose up -d --no-build --wait api mcp gateway
+docker compose ps
+curl -fsS http://127.0.0.1:18600/healthz
 ```
 
 | 服务 | 地址 | 说明 |
 |---|---|---|
 | 管理台 + REST API | http://localhost:18600 | 接入说明 `/api-guide`，Swagger `/docs` |
 | MCP | http://localhost:18600/mcp | Streamable HTTP，仅接受海尔 IAM Bearer 令牌 |
-| PostgreSQL(pgvector，全局服务) | 127.0.0.1:5432 | 用户 `aidata_fi` / 库 `smartreportgen`，见 `.env` |
+| 外部 PostgreSQL + pgvector | `POSTGRES_HOST:POSTGRES_PORT` | `POSTGRES_DB` 指定已有库，`PG_SCHEMA` 指定项目 schema |
 
-首次启动（`SEED_DEMO=true`）写入演示数据源与数据集：零售销售（PostgreSQL，只读账号 `demo_reader`）、供应链库存（PostgreSQL）、客服工单（HTTP API）三个业务场景。
+在项目根目录 `.env` 填写 `POSTGRES_HOST`、`POSTGRES_PORT`、`POSTGRES_DB`、`POSTGRES_USER`、`POSTGRES_PASSWORD` 和 `PG_SCHEMA`。也可直接配置 `DATABASE_URL`，它优先于单独的连接字段。应用容器需要能访问该地址。数据库在宿主机发布端口时可使用 `host.docker.internal`（compose 已配置 `extra_hosts`）。详见[部署说明](docs/DEPLOYMENT.md)。
+
+API 启动时在 `PG_SCHEMA` 指定的 schema 中自动建表、补齐字段、创建索引并执行项目升级。MCP 等待 API 就绪后复用这些表。PostgreSQL 实例、数据库、账号、扩展和数据卷由外部维护。保持 `SEED_DEMO=false`，启动不会恢复备份。
+
+未配置海尔 IAM 时可检查主页和 `/healthz`。登录、受保护的 API 和 MCP 需要有效的 IAM 配置与凭证。
 报告默认使用内置经营报告样式。通用规则由管理员配置，个人场景样式由员工配置。`IAM_BOOTSTRAP_ADMINS` 中的工号首次登录即为管理员，其余员工首次登录或调用 MCP 时自动注册为普通用户。
 
 ### 接入 Agent（Claude Code / Codex / 其他）
@@ -65,13 +76,13 @@ AGENTS.md                   通用 agent 指引（Codex、Cursor、Copilot 等�
 integrations/               其他 agent 的 MCP 配置模板
 docs/DEPLOYMENT.md          部署文档
 docs/HTTP_API.md            HTTP 接入说明
-docker-compose.yml          gateway(统一入口) + api(管理台/REST) + mcp（元数据库使用全局 PostgreSQL）
+docker-compose.yml          gateway(统一入口) + api(管理台/REST) + mcp
 app/smartreportgen/
   api.py                    FastAPI：管理 API、管理台、报告浏览/下载、演示 API
   mcp_server.py             MCP 工具 + 令牌认证 + 内置技能（get_skill_guide / smart_report 提示词）
   auth.py / permission.py   IAM 验证、管理台会话 / 权限计算与 SQL 表引用校验
   design.py                 设计令牌默认值与主题解析
-  schema.sql                PG 表结构（按类型分 schema）
+  db.py / schema.sql        外部 PG 连接池及项目表、索引与结构升级
   connectors/               mysql / postgresql / oracle / starrocks / api(DuckDB)
   search.py / embedding.py  混合检索（pgvector + 关键词 IDF，RRF 融合）/ 向量化
   report_draft.py / report_pipeline.py   HTML 草稿拼装 / Chromium 校验及版本入库
